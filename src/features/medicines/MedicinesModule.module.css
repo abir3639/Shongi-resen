@@ -1,0 +1,241 @@
+/* ==========================================================================
+   Shongi 2 — Scoped Medicines & Osudh Chokh Stylesheet
+   Strictly scoped to Medicines module — zero changes to globals.css or opening.
+   ========================================================================== */
+
+.medRoot {
+  --med-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --med-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --med-orange: #ff5900;
+  --med-soft-orange: #ff8a42;
+  --med-peach: #ffbb82;
+  --med-peach-bg: #fff5ec;
+  position: relative;
+}
+
+.enterUp {
+  animation: medFadeUp 460ms var(--med-ease) both;
+}
+.stagger1 { animation-delay: 50ms; }
+.stagger2 { animation-delay: 100ms; }
+.stagger3 { animation-delay: 150ms; }
+.stagger4 { animation-delay: 200ms; }
+
+@keyframes medFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.paused,
+.paused * {
+  animation-play-state: paused !important;
+}
+
+/* Hero surface matching Shongi Kivo warmth */
+.heroBanner {
+  position: relative;
+  overflow: hidden;
+  border-radius: clamp(22px, 2.4vw, 28px);
+  border: 1px solid #f0dfd1;
+  background:
+    radial-gradient(circle at 88% 18%, rgba(255, 187, 130, 0.42), transparent 52%),
+    radial-gradient(circle at 12% 92%, rgba(255, 138, 66, 0.14), transparent 48%),
+    linear-gradient(135deg, #ffffff 0%, #fff9f3 62%, #fff0e2 100%);
+  box-shadow: 0 10px 28px rgba(255, 89, 0, 0.06);
+}
+
+/* Osudh Chokh Signature Scanner Stage */
+.scannerHero {
+  position: relative;
+  overflow: hidden;
+  border-radius: clamp(22px, 2.5vw, 30px);
+  border: 1px solid rgba(255, 138, 66, 0.3);
+  background:
+    radial-gradient(circle at 18% 15%, rgba(255, 255, 255, 0.8), transparent 48%),
+    radial-gradient(circle at 82% 78%, rgba(255, 89, 0, 0.2), transparent 54%),
+    linear-gradient(142deg, #fff8f1 0%, #ffebd9 52%, #ffd9ba 100%);
+  box-shadow:
+    0 14px 34px rgba(255, 89, 0, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.scanBeam {
+  animation: scanSweep 3.2s var(--med-ease) infinite;
+}
+
+.scanSheetFloat {
+  animation: gentleFloat 5.6s ease-in-out infinite;
+}
+
+.scanCornerPulse {
+  animation: cornerGlow 2.4s ease-in-out infinite alternate;
+}
+
+.scanParticle {
+  animation: sparkDrift 4.4s ease-in-out infinite;
+}
+
+.capsuleDrift {
+  animation: capsuleRock 6.4s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.eyeAperture {
+  animation: eyeBreathe 4.8s ease-in-out infinite;
+  transform-origin: center;
+}
+
+@keyframes scanSweep {
+  0%, 100% { transform: translate3d(0, 0, 0); opacity: 0.92; }
+  50% { transform: translate3d(0, 74px, 0); opacity: 1; }
+}
+
+@keyframes gentleFloat {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-0.8deg); }
+  50% { transform: translate3d(0, -6px, 0) rotate(1deg); }
+}
+
+@keyframes cornerGlow {
+  from { opacity: 0.65; }
+  to { opacity: 1; }
+}
+
+@keyframes sparkDrift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(0.9); opacity: 0.4; }
+  50% { transform: translate3d(5px, -9px, 0) scale(1.15); opacity: 0.95; }
+}
+
+@keyframes capsuleRock {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-4deg); }
+  50% { transform: translate3d(0, -5px, 0) rotate(5deg); }
+}
+
+@keyframes eyeBreathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.04); }
+}
+
+/* Camera viewfinder overlay scanning line */
+.cameraScanLine {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  height: 2.5px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, #ff8a42, #ff5900, #ff8a42, transparent);
+  box-shadow: 0 0 14px rgba(255, 89, 0, 0.75);
+  animation: cameraBeam 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes cameraBeam {
+  0%, 100% { top: 16%; opacity: 0.8; }
+  50% { top: 82%; opacity: 1; }
+}
+
+/* Timeline progression & animated checkmarks */
+.timelineRail {
+  position: relative;
+}
+
+.currentTimeDot {
+  animation: timeDotPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes timeDotPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 89, 0, 0.35); }
+  50% { box-shadow: 0 0 0 7px rgba(255, 89, 0, 0); }
+}
+
+.checkPop {
+  animation: popConfirm 420ms var(--med-spring) both;
+}
+
+@keyframes popConfirm {
+  0% { transform: scale(0.65); opacity: 0.2; }
+  65% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+/* Blister strip & inventory fill */
+.stockBarFill {
+  transition: width 520ms var(--med-ease);
+}
+
+/* Voice waveform animation */
+.waveBar {
+  width: 4px;
+  border-radius: 9999px;
+  background: #ff5900;
+  animation: waveBounce 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes waveBounce {
+  from { transform: scaleY(0.35); opacity: 0.65; }
+  to { transform: scaleY(1); opacity: 1; }
+}
+
+/* Prescription Vault paper stack */
+.rxStackCard {
+  position: relative;
+  transition: transform 240ms var(--med-ease), box-shadow 240ms var(--med-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rxStackCard:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 26px rgba(25, 25, 25, 0.07);
+  }
+}
+
+/* History bar reveal */
+.chartBarGrow {
+  transform-origin: bottom;
+  animation: barRise 520ms var(--med-ease) both;
+}
+
+@keyframes barRise {
+  from { transform: scaleY(0.08); opacity: 0.35; }
+  to { transform: scaleY(1); opacity: 1; }
+}
+
+/* Reduced motion protection */
+@media (prefers-reduced-motion: reduce) {
+  .enterUp,
+  .scanBeam,
+  .scanSheetFloat,
+  .scanCornerPulse,
+  .scanParticle,
+  .capsuleDrift,
+  .eyeAperture,
+  .cameraScanLine,
+  .currentTimeDot,
+  .checkPop,
+  .waveBar,
+  .chartBarGrow {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+:global(html.shongi-reduced-motion) .enterUp,
+:global(html.shongi-reduced-motion) .scanBeam,
+:global(html.shongi-reduced-motion) .scanSheetFloat,
+:global(html.shongi-reduced-motion) .scanCornerPulse,
+:global(html.shongi-reduced-motion) .scanParticle,
+:global(html.shongi-reduced-motion) .capsuleDrift,
+:global(html.shongi-reduced-motion) .eyeAperture,
+:global(html.shongi-reduced-motion) .cameraScanLine,
+:global(html.shongi-reduced-motion) .currentTimeDot,
+:global(html.shongi-reduced-motion) .checkPop,
+:global(html.shongi-reduced-motion) .waveBar,
+:global(html.shongi-reduced-motion) .chartBarGrow {
+  animation: none !important;
+  transition: none !important;
+}

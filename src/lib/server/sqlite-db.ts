@@ -511,7 +511,248 @@ function initSchema(db: DatabaseSync) {
       notify_fun INTEGER NOT NULL DEFAULT 0,
       updated_at_utc TEXT NOT NULL
     );
+
+    -- ========================================================================
+    -- Medicines & Osudh Chokh AI Prescription Tables (Additive)
+    -- ========================================================================
+    CREATE TABLE IF NOT EXISTS prescriptions (
+      id TEXT PRIMARY KEY,
+      patient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      uploaded_by_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      prescription_date TEXT,
+      doctor_name TEXT,
+      doctor_reg_no TEXT,
+      hospital_name TEXT,
+      patient_name_extracted TEXT,
+      patient_mismatch_warning INTEGER NOT NULL DEFAULT 0,
+      document_language TEXT NOT NULL DEFAULT 'unknown',
+      extracted_text TEXT NOT NULL DEFAULT '',
+      general_instructions_json TEXT NOT NULL DEFAULT '[]',
+      unresolved_fields_json TEXT NOT NULL DEFAULT '[]',
+      review_status TEXT NOT NULL DEFAULT 'draft',
+      ai_provider TEXT NOT NULL DEFAULT 'none',
+      ai_status TEXT NOT NULL DEFAULT 'manual',
+      shared_with_family INTEGER NOT NULL DEFAULT 0,
+      content_hash TEXT,
+      duplicate_of_prescription_id TEXT REFERENCES prescriptions(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_prescriptions_patient_created ON prescriptions(patient_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS prescription_pages (
+      id TEXT PRIMARY KEY,
+      prescription_id TEXT NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+      page_number INTEGER NOT NULL DEFAULT 1,
+      mime_type TEXT NOT NULL,
+      file_name TEXT NOT NULL DEFAULT 'prescription',
+      original_data_url TEXT NOT NULL,
+      processed_data_url TEXT,
+      width INTEGER,
+      height INTEGER,
+      quality_report_json TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE (prescription_id, page_number)
+    );
+
+    CREATE TABLE IF NOT EXISTS prescription_medicines (
+      id TEXT PRIMARY KEY,
+      prescription_id TEXT NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      original_text TEXT NOT NULL DEFAULT '',
+      brand_name TEXT,
+      generic_name TEXT,
+      dosage_form TEXT,
+      strength_value TEXT,
+      strength_unit TEXT,
+      prescribed_quantity TEXT,
+      prescribed_quantity_unit TEXT,
+      administration_route TEXT,
+      frequency_raw TEXT,
+      morning_quantity REAL,
+      afternoon_quantity REAL,
+      evening_quantity REAL,
+      night_quantity REAL,
+      exact_time_instructions TEXT,
+      interval_instructions TEXT,
+      food_instructions TEXT,
+      duration_value INTEGER,
+      duration_unit TEXT,
+      duration_type TEXT NOT NULL DEFAULT 'unknown',
+      proposed_start_date TEXT,
+      proposed_end_date TEXT,
+      as_needed INTEGER NOT NULL DEFAULT 0,
+      special_instructions TEXT,
+      phases_json TEXT NOT NULL DEFAULT '[]',
+      source_page INTEGER NOT NULL DEFAULT 1,
+      source_bbox_json TEXT,
+      field_evidence_json TEXT NOT NULL DEFAULT '{}',
+      field_review_status_json TEXT NOT NULL DEFAULT '{}',
+      unresolved_fields_json TEXT NOT NULL DEFAULT '[]',
+      review_status TEXT NOT NULL DEFAULT 'needs_review',
+      needs_doctor_clarification INTEGER NOT NULL DEFAULT 0,
+      confirmed_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      confirmed_at TEXT,
+      linked_schedule_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_prescription_medicines_rx ON prescription_medicines(prescription_id, sort_order);
+
+    CREATE TABLE IF NOT EXISTS prescription_investigations (
+      id TEXT PRIMARY KEY,
+      prescription_id TEXT REFERENCES prescriptions(id) ON DELETE SET NULL,
+      patient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'proposed',
+      due_date TEXT,
+      attachment_name TEXT,
+      attachment_data_url TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS follow_up_appointments (
+      id TEXT PRIMARY KEY,
+      prescription_id TEXT REFERENCES prescriptions(id) ON DELETE SET NULL,
+      patient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      doctor_name TEXT NOT NULL DEFAULT '',
+      hospital_name TEXT NOT NULL DEFAULT '',
+      relative_instruction TEXT NOT NULL DEFAULT '',
+      scheduled_date TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'proposed',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS medicine_inventory (
+      id TEXT PRIMARY KEY,
+      patient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      schedule_group_key TEXT NOT NULL,
+      primary_schedule_id TEXT REFERENCES medication_schedules(id) ON DELETE SET NULL,
+      medicine_name TEXT NOT NULL,
+      strength_label TEXT NOT NULL DEFAULT '',
+      dosage_form TEXT NOT NULL DEFAULT 'Tablet',
+      available_quantity REAL,
+      quantity_unit TEXT NOT NULL DEFAULT 'tablets',
+      package_size INTEGER,
+      purchase_date TEXT,
+      expiry_date TEXT,
+      batch_number TEXT,
+      low_stock_threshold INTEGER NOT NULL DEFAULT 5,
+      pharmacy_name TEXT NOT NULL DEFAULT '',
+      pharmacy_phone TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL,
+      UNIQUE (patient_id, schedule_group_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS medicine_inventory_transactions (
+      id TEXT PRIMARY KEY,
+      inventory_id TEXT NOT NULL REFERENCES medicine_inventory(id) ON DELETE CASCADE,
+      patient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      delta_quantity REAL NOT NULL,
+      unit TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      actor_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      related_occurrence_id TEXT REFERENCES dose_occurrences(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS medicine_refill_requests (
+      id TEXT PRIMARY KEY,
+      patient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      inventory_id TEXT REFERENCES medicine_inventory(id) ON DELETE SET NULL,
+      bazar_item_id TEXT,
+      medicine_name TEXT NOT NULL,
+      strength_label TEXT NOT NULL DEFAULT '',
+      dosage_form TEXT NOT NULL DEFAULT 'Tablet',
+      requested_quantity INTEGER NOT NULL DEFAULT 1,
+      quantity_unit TEXT NOT NULL DEFAULT 'tablets',
+      prescription_id TEXT REFERENCES prescriptions(id) ON DELETE SET NULL,
+      assigned_to_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'requested',
+      purchased_by_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      purchased_quantity INTEGER,
+      purchased_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS medicine_voice_reminders (
+      id TEXT PRIMARY KEY,
+      patient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      schedule_id TEXT REFERENCES medication_schedules(id) ON DELETE SET NULL,
+      recorded_by_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      medicine_label TEXT NOT NULL DEFAULT '',
+      script_bn TEXT NOT NULL DEFAULT '',
+      audio_data_url TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS medicine_notification_settings (
+      user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+      discreet_lock_screen INTEGER NOT NULL DEFAULT 0,
+      remind_upcoming INTEGER NOT NULL DEFAULT 1,
+      remind_due INTEGER NOT NULL DEFAULT 1,
+      remind_followup INTEGER NOT NULL DEFAULT 1,
+      remind_low_stock INTEGER NOT NULL DEFAULT 1,
+      remind_course_end INTEGER NOT NULL DEFAULT 1,
+      remind_appointments INTEGER NOT NULL DEFAULT 1,
+      remind_family_voice INTEGER NOT NULL DEFAULT 1,
+      quiet_start TEXT NOT NULL DEFAULT '22:30',
+      quiet_end TEXT NOT NULL DEFAULT '07:00',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS medicine_audit_events (
+      id TEXT PRIMARY KEY,
+      patient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      actor_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
+
+  // Idempotently extend medication_schedules with rich course/prescription columns
+  const schedCols = db
+    .prepare("PRAGMA table_info(medication_schedules)")
+    .all() as Array<{ name: string }>;
+  const existingSchedCols = new Set(schedCols.map((c) => c.name));
+  const additiveSchedCols: [string, string][] = [
+    ["strength_value", "TEXT"],
+    ["strength_unit", "TEXT"],
+    ["dosage_form", "TEXT"],
+    ["food_instruction", "TEXT"],
+    ["schedule_type", "TEXT NOT NULL DEFAULT 'daily'"],
+    ["weekdays_json", "TEXT"],
+    ["interval_hours", "INTEGER"],
+    ["start_date", "TEXT"],
+    ["end_date", "TEXT"],
+    ["duration_value", "INTEGER"],
+    ["duration_unit", "TEXT"],
+    ["duration_type", "TEXT NOT NULL DEFAULT 'ongoing'"],
+    ["prescription_id", "TEXT"],
+    ["prescription_medicine_id", "TEXT"],
+    ["dose_quantity_num", "REAL"],
+    ["dose_quantity_unit", "TEXT"],
+    ["skip_elapsed_on_start", "INTEGER NOT NULL DEFAULT 0"],
+    ["course_status", "TEXT NOT NULL DEFAULT 'active'"],
+    ["course_notes", "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [col, def] of additiveSchedCols) {
+    if (!existingSchedCols.has(col)) {
+      db.exec(`ALTER TABLE medication_schedules ADD COLUMN ${col} ${def};`);
+    }
+  }
 
   // Migrate legacy local SQLite DBs where meal_logs had updated_at_utc instead of updated_at
   const mealCols = db

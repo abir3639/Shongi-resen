@@ -1,23 +1,34 @@
 "use client";
 
-import React, { useState } from "react";
-import {
-  Bell,
-  Check,
-  History,
-  Phone,
-  Plus,
-  RotateCcw,
-  Trash2,
-} from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { AlertCircle, Mic, Plus, RefreshCw } from "lucide-react";
 import { SlidingTrack } from "@/components/kivo/SlidingTrack";
 import { AppShell } from "@/components/layout/AppShell";
 import { Modal } from "@/components/ui/Modal";
+import { MedicineHistoryPanel } from "@/features/medicines/MedicineHistoryPanel";
+import { MedicinesDailyView } from "@/features/medicines/MedicinesDailyView";
+import { MedicineVoiceAssistantModal } from "@/features/medicines/MedicineVoiceAssistantModal";
+import { MyMedicinesInventoryPanel } from "@/features/medicines/MyMedicinesInventoryPanel";
+import { OsudhChokhWorkspace } from "@/features/medicines/OsudhChokhWorkspace";
+import { PrescriptionReviewPanel } from "@/features/medicines/PrescriptionReviewPanel";
+import { PrescriptionVaultPanel } from "@/features/medicines/PrescriptionVaultPanel";
+import { useMedicinesHub } from "@/features/medicines/useMedicinesHub";
 import { AponKonthoPanel } from "@/features/parent/AponKonthoPanel";
-import { OshudhChokhPanel } from "@/features/parent/OshudhChokhPanel";
+import type {
+  ExtendedMedicationSchedule,
+  MedicineInventoryRecord,
+  MedicinesHubPayload,
+  PrescriptionRecord,
+} from "@/lib/domain/medicine-types";
 import { t } from "@/lib/i18n";
 import { useShongi } from "@/lib/store";
-import { formatTimeInTimezone } from "@/lib/timezone";
+
+type MedicinesTabId =
+  | "today"
+  | "my-medicines"
+  | "osudh-chokh"
+  | "prescriptions"
+  | "history";
 
 export function GuardianMedicinesView() {
   const {
@@ -26,33 +37,112 @@ export function GuardianMedicinesView() {
     performDoseAction,
     addMedication,
     deleteMedication,
+    notify,
   } = useShongi();
+
+  const {
+    hub,
+    loading,
+    error,
+    refreshHub,
+    scanPrescription,
+    updatePrescription,
+    confirmPrescription,
+    deletePrescription,
+    comparePrescription,
+    scanPackage,
+    saveInventory,
+    requestRefill,
+    updateRefill,
+    createVoiceReminder,
+    patchVoiceReminder,
+    saveFollowUpOrInvestigation,
+    loadHistory,
+    saveNotificationSettings,
+    sendTestNotification,
+  } = useMedicinesHub();
 
   const lang = sessionProfile?.language ?? "en";
   const isBn = lang === "bn";
   const dict = t(lang);
   const tz = sessionProfile?.timezone ?? "Asia/Dhaka";
 
-  const [activeTab, setActiveTab] = useState<"medicines" | "scan">("medicines");
+  const [activeTab, setActiveTab] = useState<MedicinesTabId>("today");
+  const [nowMs, setNowMs] = useState<number>(0);
   const [addMedOpen, setAddMedOpen] = useState(false);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [inspectedSchedule, setInspectedSchedule] =
+    useState<ExtendedMedicationSchedule | null>(null);
+  const [reviewRxModal, setReviewRxModal] = useState<PrescriptionRecord | null>(
+    null
+  );
+
+  // Manual Add Medicine modal fields (preserves existing contract & tests)
   const [medLabel, setMedLabel] = useState("");
   const [medGeneric, setMedGeneric] = useState("");
   const [medDosage, setMedDosage] = useState("1 tablet");
   const [medInstructions, setMedInstructions] = useState("After breakfast");
   const [medTime, setMedTime] = useState("08:00");
 
-  const doses = guardianData?.doses ?? [];
-  const schedules = guardianData?.schedules ?? [];
-  const corrections = guardianData?.corrections ?? [];
+  useEffect(() => {
+    const init = setTimeout(() => setNowMs(Date.now()), 0);
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => {
+      clearTimeout(init);
+      clearInterval(timer);
+    };
+  }, []);
+
+  // Build resilient fallback hub when guardianData is already hydrated before hub fetch completes
+  const effectiveHub: MedicinesHubPayload | null =
+    hub ??
+    (sessionProfile
+      ? {
+          patientId: sessionProfile.id,
+          patientName: sessionProfile.displayName,
+          viewerRole: sessionProfile.role,
+          canEditSchedules: true,
+          canRecordDose: sessionProfile.role === "guardian",
+          canManagePrescriptions: true,
+          timezone: tz,
+          localDate: guardianData?.localDate ?? "",
+          aiConfigured: false,
+          aiProviderName: "gemini",
+          todayDoses: guardianData?.doses ?? [],
+          schedules: [],
+          courses: [],
+          prescriptions: [],
+          investigations: [],
+          followUps: [],
+          inventory: [],
+          refillRequests: [],
+          voiceReminders: [],
+          corrections: guardianData?.corrections ?? [],
+          lastSyncedAtUtc: "",
+          notificationSettings: {
+            discreetLockScreen: true,
+            remindUpcoming: true,
+            remindDue: true,
+            remindFollowup: true,
+            remindLowStock: true,
+            remindCourseEnd: true,
+            remindAppointments: true,
+            remindFamilyVoice: true,
+            quietStart: "22:00",
+            quietEnd: "07:00",
+            updatedAt: "",
+          },
+        }
+      : null);
 
   function handleAddMed(e: React.FormEvent) {
     e.preventDefault();
     if (!medLabel.trim()) return;
     addMedication({
-      label: medLabel,
-      genericName: medGeneric,
-      dosage: medDosage,
-      instructions: medInstructions,
+      label: medLabel.trim(),
+      genericName: medGeneric.trim(),
+      dosage: medDosage.trim() || "1 tablet",
+      instructions: medInstructions.trim(),
       reminderTime: medTime,
     });
     setMedLabel("");
@@ -61,192 +151,245 @@ export function GuardianMedicinesView() {
     setMedInstructions("After breakfast");
     setMedTime("08:00");
     setAddMedOpen(false);
+    setTimeout(() => {
+      void refreshHub();
+    }, 350);
+  }
+
+  async function handleDoseAction(
+    occurrenceId: string,
+    action: "take" | "skip" | "snooze" | "undo"
+  ) {
+    await performDoseAction(
+      occurrenceId,
+      action,
+      action === "undo"
+        ? { reason: "Corrected from Medicines Hub" }
+        : undefined
+    );
+    await refreshHub();
+  }
+
+  function handleInspectPrescriptionById(prescriptionId: string) {
+    const found = effectiveHub?.prescriptions.find(
+      (rx) => rx.id === prescriptionId
+    );
+    if (found) {
+      setReviewRxModal(found);
+    } else {
+      setActiveTab("prescriptions");
+    }
+  }
+
+  async function handleQuickAddBazar(item: MedicineInventoryRecord) {
+    try {
+      await requestRefill({
+        inventoryId: item.id,
+        medicineName: item.medicineName,
+        strengthLabel: item.strengthLabel,
+        dosageForm: item.dosageForm,
+        requestedQuantity: item.packageSize || 10,
+        quantityUnit: item.quantityUnit,
+        notifyFamily: true,
+      });
+      notify(
+        isBn
+          ? `${item.medicineName} বাজার তালিকায় যোগ করা হয়েছে।`
+          : `Added ${item.medicineName} to Bazar refills.`
+      );
+    } catch (err) {
+      notify(
+        err instanceof Error
+          ? err.message
+          : isBn
+            ? "বাজার তালিকায় যোগ করা যায়নি।"
+            : "Could not add to Bazar."
+      );
+    }
   }
 
   return (
     <AppShell>
-      <div className="space-y-6">
+      <div className="space-y-5" data-testid="medicines-hub-page">
+        {/* Top Action Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="text-[clamp(1.75rem,4.5vw,2.45rem)] font-normal tracking-[-0.04em] text-[#191919] leading-tight">
-            {isBn ? "ওষুধ ও নিরাপত্তা" : "Medicines & Voice Reminders"}
-          </h1>
-          <button
-            type="button"
-            onClick={() => setAddMedOpen(true)}
-            data-testid="add-med-btn"
-            className="kivo-primary-cta min-h-12 px-5 rounded-[14px] text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{dict.health.addMed}</span>
-          </button>
+          <div className="min-w-0">
+            <h1 className="text-[clamp(1.65rem,4.5vw,2.35rem)] font-normal tracking-[-0.04em] text-[#191919] leading-tight">
+              {isBn ? "ওষুধ ও ওষুধ চোখ" : "Medicines & Osudh Chokh"}
+            </h1>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              data-testid="medicines-ask-shongi-btn"
+              onClick={() => setVoiceModalOpen(true)}
+              className="min-h-11 px-4 rounded-[14px] bg-[#FFF4EB] border border-[#F3D8C0] text-[#B83E00] text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Mic className="h-4 w-4" />
+              <span>{isBn ? "সঙ্গীকে জিজ্ঞেস করুন" : "Ask Shongi"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAddMedOpen(true)}
+              data-testid="add-med-btn"
+              className="kivo-primary-cta min-h-11 px-4 sm:px-5 rounded-[14px] text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{dict.health.addMed}</span>
+            </button>
+          </div>
         </div>
 
-        <SlidingTrack
-          variant="header-rail"
-          roleMode="tablist"
-          ariaLabel="Medicines and scan tabs"
-          activeId={activeTab}
-          onChange={(id) => setActiveTab(id as "medicines" | "scan")}
-          items={[
-            { id: "medicines", label: dict.nav.medicines },
-            { id: "scan", label: isBn ? "ওষুধ স্ক্যান" : "Oshudh-Chokh Scan" },
-          ]}
-        />
+        {/* 5-Tab Medicines Sub-Navigation (Existing SlidingTrack inside horizontal scroll wrapper) */}
+        <div
+          data-testid="medicines-subnav"
+          className="max-w-full overflow-x-auto pb-1 -mx-1 px-1"
+        >
+          <SlidingTrack
+            variant="header-rail"
+            roleMode="tablist"
+            ariaLabel={isBn ? "ওষুধ বিভাগ" : "Medicines sections"}
+            activeId={activeTab}
+            onChange={(id) => setActiveTab(id as MedicinesTabId)}
+            items={[
+              { id: "today", label: isBn ? "আজ" : "Today" },
+              {
+                id: "my-medicines",
+                label: isBn ? "আমার ওষুধ" : "My Medicines",
+              },
+              {
+                id: "osudh-chokh",
+                label: isBn ? "ওষুধ চোখ" : "Osudh Chokh",
+              },
+              {
+                id: "prescriptions",
+                label: isBn ? "প্রেসক্রিপশন" : "Prescriptions",
+              },
+              { id: "history", label: isBn ? "ইতিহাস" : "History" },
+            ]}
+          />
+        </div>
 
-        {activeTab === "medicines" && (
-          <div className="space-y-6">
-            <AponKonthoPanel />
-
-            <section className="shongi-card rounded-[20px] p-5 space-y-4">
-              <h2 className="font-serif text-xl sm:text-2xl font-semibold text-ink">
-                {isBn ? "আজকের ডোজ ও সময়সূচী" : "Today's Scheduled Doses"}
-              </h2>
-
-              {doses.length === 0 ? (
-                <p className="text-base text-ink-secondary">
-                  {dict.guardian.noMedsScheduled}
-                </p>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {doses.map((dose) => (
-                    <div
-                      key={dose.id}
-                      className={`rounded-[18px] border p-4 space-y-3 ${
-                        dose.status === "taken"
-                          ? "bg-sage-soft border-[#B9D6C4]"
-                          : "bg-canvas border-border-soft"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-3 min-w-0">
-                          <span
-                            className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 ${
-                              dose.status === "taken"
-                                ? "bg-brand text-white"
-                                : "bg-peach text-brand-ink"
-                            }`}
-                          >
-                            {dose.status === "taken" ? (
-                              <Check className="h-5 w-5" />
-                            ) : (
-                              <Bell className="h-5 w-5" />
-                            )}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-bold text-lg text-ink break-words">
-                              {dose.labelSnapshot}
-                            </p>
-                            <p className="text-sm text-ink-secondary">
-                              {dose.dosageSnapshot} · {dose.instructionsSnapshot}
-                            </p>
-                            {dose.confirmedAtUtc && (
-                              <p className="text-xs font-bold text-brand mt-1">
-                                {isBn ? "নিশ্চিত: " : "Confirmed: "}
-                                {formatTimeInTimezone(dose.confirmedAtUtc, tz, lang)}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        <span className="px-3 py-1 rounded-full bg-surface border border-border-soft text-xs font-bold text-brand shrink-0">
-                          {formatTimeInTimezone(dose.scheduledTime, tz, lang)}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {dose.status === "scheduled" ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void performDoseAction(dose.id, "take")
-                            }
-                            className="flex-1 min-h-12 rounded-2xl bg-brand text-white font-bold text-sm cursor-pointer"
-                          >
-                            {dict.guardian.tookIt}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void performDoseAction(dose.id, "undo", {
-                                reason: "Corrected from Medicines list",
-                              })
-                            }
-                            className="flex-1 min-h-12 rounded-2xl bg-surface border border-border-soft text-ink font-bold text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                          >
-                            <RotateCcw className="h-4 w-4" />
-                            <span>{dict.common.undo}</span>
-                          </button>
-                        )}
-                        {dose.scheduleId && (
-                          <button
-                            type="button"
-                            onClick={() => deleteMedication(dose.scheduleId!)}
-                            aria-label={`Archive ${dose.labelSnapshot}`}
-                            className="min-h-12 min-w-12 rounded-2xl bg-surface border border-border-soft text-ink-muted hover:text-danger flex items-center justify-center cursor-pointer"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {schedules.length > 0 && (
-                <p className="text-xs text-ink-muted">
-                  {isBn
-                    ? `সক্রিয় প্রেসক্রিপশন সময়সূচী: ${schedules.length}টি (পূর্বের নিশ্চিত রেকর্ড সংরক্ষিত থাকে)`
-                    : `Active medication schedules: ${schedules.length}. Archiving or editing a schedule preserves past confirmed dose history.`}
-                </p>
-              )}
-            </section>
-
-            {corrections.length > 0 && (
-              <section className="shongi-card rounded-[20px] p-5 space-y-3">
-                <h3 className="font-serif text-lg font-semibold text-ink flex items-center gap-2">
-                  <History className="h-5 w-5 text-brand" />
-                  <span>{isBn ? "সংশোধনের ইতিহাস" : "Correction History"}</span>
-                </h3>
-                <ul className="space-y-1.5 text-sm text-ink-secondary">
-                  {corrections.slice(0, 6).map((c) => (
-                    <li key={c.id}>
-                      {c.previousStatus} → {c.newStatus} ·{" "}
-                      {formatTimeInTimezone(c.correctedAtUtc, tz, lang)}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-
-            <section className="shongi-card rounded-[20px] p-5 space-y-3">
-              <h2 className="font-serif text-xl font-semibold text-ink">
-                {isBn ? "ওষুধ হটলাইন" : "Pharmacy Hotlines"}
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <a
-                  href="tel:09610016778"
-                  className="min-h-13 rounded-2xl bg-brand text-white px-4 flex items-center justify-center gap-2 font-bold"
-                >
-                  <Phone className="h-5 w-5" />
-                  <span>Arogga · 09610-016778</span>
-                </a>
-                <a
-                  href="tel:01886886041"
-                  className="min-h-13 rounded-2xl bg-teal text-white px-4 flex items-center justify-center gap-2 font-bold"
-                >
-                  <Phone className="h-5 w-5" />
-                  <span>Lazz Pharma · 01886-886041</span>
-                </a>
-              </div>
-            </section>
+        {/* Honest Error / Retry Banner */}
+        {error && (
+          <div
+            role="alert"
+            className="rounded-[18px] bg-[#FEF2F2] border border-[#FECACA] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-[#991B1B]"
+          >
+            <span className="inline-flex items-center gap-2 font-semibold">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void refreshHub()}
+              className="min-h-9 px-3 rounded-xl bg-white border border-[#FECACA] font-bold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{isBn ? "আবার চেষ্টা করুন" : "Retry"}</span>
+            </button>
           </div>
         )}
 
-        {activeTab === "scan" && <OshudhChokhPanel />}
+        {/* Loading Skeleton */}
+        {loading && !effectiveHub && (
+          <div className="space-y-4">
+            <div className="h-40 rounded-[24px] bg-white border border-[#EAEAEA] animate-pulse" />
+            <div className="h-56 rounded-[24px] bg-white border border-[#EAEAEA] animate-pulse" />
+          </div>
+        )}
+
+        {/* Tab 1: Today */}
+        {effectiveHub && activeTab === "today" && (
+          <MedicinesDailyView
+            hub={effectiveHub}
+            lang={lang}
+            nowMs={nowMs}
+            onDoseAction={handleDoseAction}
+            onOpenScan={() => setActiveTab("osudh-chokh")}
+            onOpenAddManual={() => setAddMedOpen(true)}
+            onOpenTab={(tab) => setActiveTab(tab)}
+            onInspectSchedule={(sched) => {
+              setInspectedSchedule(sched);
+              setActiveTab("my-medicines");
+            }}
+            onInspectPrescription={handleInspectPrescriptionById}
+            onQuickAddBazar={handleQuickAddBazar}
+            onOpenVoiceAssistant={() => setVoiceModalOpen(true)}
+          />
+        )}
+
+        {/* Tab 2: My Medicines, Inventory, Refills, Voice & Notification Settings */}
+        {effectiveHub && activeTab === "my-medicines" && (
+          <div className="space-y-6">
+            <MyMedicinesInventoryPanel
+              hub={effectiveHub}
+              lang={lang}
+              inspectedSchedule={inspectedSchedule}
+              onSelectSchedule={setInspectedSchedule}
+              onOpenAddManual={() => setAddMedOpen(true)}
+              onArchiveSchedule={(scheduleId) => {
+                deleteMedication(scheduleId);
+                setTimeout(() => {
+                  void refreshHub();
+                }, 350);
+              }}
+              onViewPrescription={handleInspectPrescriptionById}
+              onSaveInventory={saveInventory}
+              onRequestRefill={requestRefill}
+              onUpdateRefill={updateRefill}
+              onCreateVoiceReminder={createVoiceReminder}
+              onPatchVoiceReminder={patchVoiceReminder}
+              onSaveNotifSettings={saveNotificationSettings}
+              onSendTestNotif={sendTestNotification}
+            />
+
+            {/* Preserve existing AponKontho voice-clip panel seamlessly */}
+            <AponKonthoPanel />
+          </div>
+        )}
+
+        {/* Tab 3: Osudh Chokh AI Prescription & Package Scanner */}
+        {effectiveHub && activeTab === "osudh-chokh" && (
+          <OsudhChokhWorkspace
+            hub={effectiveHub}
+            lang={lang}
+            onScanPrescription={scanPrescription}
+            onUpdatePrescription={updatePrescription}
+            onConfirmPrescription={confirmPrescription}
+            onScanPackage={scanPackage}
+            onAskShongi={() => setVoiceModalOpen(true)}
+          />
+        )}
+
+        {/* Tab 4: Digital Prescription Vault, Comparison, Investigations & Follow-ups */}
+        {effectiveHub && activeTab === "prescriptions" && (
+          <PrescriptionVaultPanel
+            hub={effectiveHub}
+            lang={lang}
+            onOpenReview={(rx) => setReviewRxModal(rx)}
+            onOpenScan={() => setActiveTab("osudh-chokh")}
+            onToggleShare={async (rxId, nextShared) => {
+              await updatePrescription(rxId, { sharedWithFamily: nextShared });
+            }}
+            onDeletePrescription={deletePrescription}
+            onComparePrescription={(rxId) => comparePrescription(rxId)}
+            onSaveFollowUpOrInv={saveFollowUpOrInvestigation}
+          />
+        )}
+
+        {/* Tab 5: Activity History, Chart, Accessible Table & Doctor Report */}
+        {effectiveHub && activeTab === "history" && (
+          <MedicineHistoryPanel
+            hub={effectiveHub}
+            lang={lang}
+            onLoadHistory={loadHistory}
+          />
+        )}
       </div>
 
+      {/* Preserved Manual Add Medicine Modal */}
       <Modal
         open={addMedOpen}
         onClose={() => setAddMedOpen(false)}
@@ -312,12 +455,54 @@ export function GuardianMedicinesView() {
           </label>
           <button
             type="submit"
-            className="w-full min-h-13 rounded-2xl bg-brand text-white font-bold text-base cursor-pointer"
+            className="kivo-primary-cta w-full min-h-13 rounded-2xl font-bold text-base cursor-pointer"
           >
             {isBn ? "সংরক্ষণ করুন" : "Save Schedule"}
           </button>
         </form>
       </Modal>
+
+      {/* Prescription Review Modal (opened from Vault or Today recent prescriptions) */}
+      <Modal
+        open={Boolean(reviewRxModal)}
+        onClose={() => setReviewRxModal(null)}
+        title={
+          reviewRxModal?.doctorName ||
+          (isBn ? "প্রেসক্রিপশন পর্যালোচনা" : "Review Prescription")
+        }
+      >
+        {reviewRxModal && effectiveHub && (
+          <PrescriptionReviewPanel
+            prescription={reviewRxModal}
+            timezone={effectiveHub.timezone}
+            localDate={effectiveHub.localDate}
+            lang={lang}
+            onUpdateDraft={async (id, patch) => {
+              const updated = await updatePrescription(id, patch);
+              setReviewRxModal(updated);
+              return updated;
+            }}
+            onConfirmSelection={async (id, input) => {
+              await confirmPrescription(id, input);
+              setReviewRxModal(null);
+              setActiveTab("today");
+              notify(
+                isBn
+                  ? "নিশ্চিতকৃত ওষুধগুলো আপনার সময়সূচীতে যোগ হয়েছে।"
+                  : "Confirmed medicines added to your schedule."
+              );
+            }}
+            onClose={() => setReviewRxModal(null)}
+          />
+        )}
+      </Modal>
+
+      {/* Bangla Voice Medicine Assistant Modal */}
+      <MedicineVoiceAssistantModal
+        open={voiceModalOpen}
+        onClose={() => setVoiceModalOpen(false)}
+        lang={lang}
+      />
     </AppShell>
   );
 }

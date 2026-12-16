@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "@/lib/server/auth";
 import { getGuardianTodayPayload } from "@/lib/server/care-service";
+import { getMedicinesHubPayload } from "@/lib/server/medicines-service";
 import { getTodayHubPayload } from "@/lib/server/today-service";
 import { formatTimeInTimezone } from "@/lib/timezone";
 
@@ -88,6 +89,9 @@ function detectExplicitConfirmationAction(
   const wantsSendLove =
     lower.includes("send love") ||
     lower.includes("send message") ||
+    lower.includes("send medicine list") ||
+    lower.includes("share medicine") ||
+    lower.includes("ওষুধের তালিকা পাঠা") ||
     lower.includes("ভালোবাসা পাঠা") ||
     lower.includes("মেসেজ পাঠা");
   if (wantsSendLove && familyContacts.length > 0) {
@@ -111,6 +115,16 @@ function trySupportedLocalCommand(
   realData: {
     dosesTextEn: string;
     dosesTextBn: string;
+    morningDoseTextEn: string;
+    morningDoseTextBn: string;
+    lowStockTextEn: string;
+    lowStockTextBn: string;
+    coursesTextEn: string;
+    coursesTextBn: string;
+    prescriptionTextEn: string;
+    prescriptionTextBn: string;
+    followUpTextEn: string;
+    followUpTextBn: string;
     tasksTextEn: string;
     tasksTextBn: string;
     familyTextEn: string;
@@ -141,6 +155,52 @@ function trySupportedLocalCommand(
     return useBangla
       ? `আপনি কি ${target}-কে ফোন করতে চান? নিচের বাটনে চাপ দিয়ে নিশ্চিত করলেই কল শুরু হবে।`
       : `Would you like me to open a call to ${target}? Please tap the confirmation button below to place the call.`;
+  }
+
+  if (
+    lower.includes("সকালের ওষুধ") ||
+    lower.includes("morning medicine") ||
+    lower.includes("morning dose")
+  ) {
+    return useBangla ? realData.morningDoseTextBn : realData.morningDoseTextEn;
+  }
+
+  if (
+    lower.includes("শেষ হয়ে যাচ্ছে") ||
+    lower.includes("কমে আসছে") ||
+    lower.includes("running low") ||
+    lower.includes("low stock") ||
+    lower.includes("inventory") ||
+    lower.includes("refill")
+  ) {
+    return useBangla ? realData.lowStockTextBn : realData.lowStockTextEn;
+  }
+
+  if (
+    lower.includes("কতদিনের") ||
+    lower.includes("কত দিন") ||
+    lower.includes("how many days") ||
+    lower.includes("duration") ||
+    lower.includes("course")
+  ) {
+    return useBangla ? realData.coursesTextBn : realData.coursesTextEn;
+  }
+
+  if (
+    lower.includes("প্রেসক্রিপশন") ||
+    lower.includes("prescription")
+  ) {
+    return useBangla ? realData.prescriptionTextBn : realData.prescriptionTextEn;
+  }
+
+  if (
+    lower.includes("অ্যাপয়েন্টমেন্ট") ||
+    lower.includes("ডাক্তারের") ||
+    lower.includes("appointment") ||
+    lower.includes("follow-up") ||
+    lower.includes("follow up")
+  ) {
+    return useBangla ? realData.followUpTextBn : realData.followUpTextEn;
   }
 
   if (
@@ -217,6 +277,16 @@ export async function POST(request: Request) {
 
   let dosesTextEn = "No medicines are scheduled on your list right now.";
   let dosesTextBn = "আপনার তালিকায় এখন কোনো ওষুধ নির্ধারিত নেই।";
+  let morningDoseTextEn = "There are no morning medicines scheduled on your list today.";
+  let morningDoseTextBn = "আজ সকালের জন্য কোনো নির্ধারিত ওষুধ তালিকায় নেই।";
+  let lowStockTextEn = "No low-stock medicines are recorded right now.";
+  let lowStockTextBn = "এই মুহূর্তে কোনো ওষুধের মজুদ কমে যাওয়ার তথ্য নেই।";
+  let coursesTextEn = "You do not have active dated medicine courses recorded yet.";
+  let coursesTextBn = "আপনার কোনো নির্দিষ্ট মেয়াদের ওষুধের কোর্স এখনো যুক্ত করা হয়নি।";
+  let prescriptionTextEn = "You have no saved prescriptions in your vault yet. Open Osudh Chokh to scan or add one.";
+  let prescriptionTextBn = "আপনার প্রেসক্রিপশন ভল্টে এখনো কোনো প্রেসক্রিপশন সংরক্ষিত নেই। ওষুধ চোখ থেকে স্ক্যান করতে পারেন।";
+  let followUpTextEn = "You have no upcoming doctor follow-up appointments scheduled right now.";
+  let followUpTextBn = "এই মুহূর্তে ডাক্তারের পরবর্তী কোনো অ্যাপয়েন্টমেন্ট নির্ধারিত নেই।";
   let tasksTextEn = "Your schedule is clear today.";
   let tasksTextBn = "আজ আপনার নির্ধারিত কোনো কাজ বাকি নেই।";
   let familyTextEn = "There are no new family updates yet today.";
@@ -230,11 +300,12 @@ export async function POST(request: Request) {
 
   if (session) {
     try {
-      const [hub, guardianToday] = await Promise.all([
+      const [hub, guardianToday, medHub] = await Promise.all([
         getTodayHubPayload(session),
         session.role === "guardian"
           ? getGuardianTodayPayload(session)
           : Promise.resolve(null),
+        getMedicinesHubPayload(session).catch(() => null),
       ]);
 
       for (const m of hub.familyCircle) {
@@ -264,15 +335,98 @@ export async function POST(request: Request) {
         ).length;
 
         if (guardianToday.doses.length > 0) {
+          const morningDoses = guardianToday.doses.filter((d) => {
+            const hh = Number(d.scheduledTime.split(":")[0]);
+            return hh >= 4 && hh < 12;
+          });
+          if (morningDoses.length > 0) {
+            const takenM = morningDoses.filter((d) => d.status === "taken").length;
+            morningDoseTextEn =
+              takenM === morningDoses.length
+                ? `Yes, all ${morningDoses.length} morning medicine(s) are recorded as taken today.`
+                : `${takenM} of ${morningDoses.length} morning medicine(s) are recorded as taken so far.`;
+            morningDoseTextBn =
+              takenM === morningDoses.length
+                ? `হ্যাঁ, আজ সকালের সব ${morningDoses.length}টি ওষুধ নেওয়া রেকর্ড করা হয়েছে।`
+                : `সকালের ${morningDoses.length}টি ওষুধের মধ্যে ${takenM}টি নেওয়া নিশ্চিত করা হয়েছে।`;
+          }
+
           if (pendingDoses.length > 0) {
             const next = pendingDoses[0];
             const timeEn = formatTimeInTimezone(next.scheduledTime, tz, "en");
             const timeBn = formatTimeInTimezone(next.scheduledTime, tz, "bn");
-            dosesTextEn = `You have confirmed ${takenCount} of ${guardianToday.doses.length} medicines today. Next is ${next.labelSnapshot} (${next.dosageSnapshot}) at ${timeEn}.`;
-            dosesTextBn = `আজ আপনি ${guardianToday.doses.length}টি ওষুধের মধ্যে ${takenCount}টি নিশ্চিত করেছেন। পরবর্তী ওষুধ ${next.labelSnapshot} (${next.dosageSnapshot}), সময় ${timeBn}।`;
+            dosesTextEn = `You have recorded ${takenCount} of ${guardianToday.doses.length} scheduled doses today. Next is ${next.labelSnapshot} (${next.dosageSnapshot}) at ${timeEn}.`;
+            dosesTextBn = `আজ আপনি ${guardianToday.doses.length}টি নির্ধারিত ওষুধের মধ্যে ${takenCount}টি রেকর্ড করেছেন। পরবর্তী ওষুধ ${next.labelSnapshot} (${next.dosageSnapshot}), সময় ${timeBn}।`;
           } else {
             dosesTextEn = `All ${guardianToday.doses.length} scheduled medicines for today have been addressed.`;
             dosesTextBn = `আজকের নির্ধারিত সব ${guardianToday.doses.length}টি ওষুধের কাজ সম্পন্ন হয়েছে।`;
+          }
+        }
+
+        if (medHub) {
+          const lowItems = medHub.inventory.filter((i) => i.isLowStock);
+          if (lowItems.length > 0) {
+            const names = lowItems
+              .slice(0, 3)
+              .map((i) => `${i.medicineName} (${i.availableQuantity} ${i.quantityUnit})`)
+              .join(", ");
+            lowStockTextEn = `Running low: ${names}. You can add them to Bazar or notify your family.`;
+            lowStockTextBn = `এই ওষুধগুলো কমে আসছে: ${names}। চাইলে বাজারের তালিকায় যোগ করতে বা পরিবারকে জানাতে পারেন।`;
+          }
+
+          if (medHub.courses.length > 0) {
+            const partsEn = medHub.courses.slice(0, 3).map((c) => {
+              if (c.durationType === "ongoing") return `${c.medicineName}: ongoing`;
+              if (c.totalDays) return `${c.medicineName}: Day ${c.currentDay ?? 1} of ${c.totalDays}`;
+              return `${c.medicineName}: duration not clearly specified — please verify with your doctor or pharmacist`;
+            });
+            const partsBn = medHub.courses.slice(0, 3).map((c) => {
+              if (c.durationType === "ongoing") return `${c.medicineName}: নিয়মিত চলবে`;
+              if (c.totalDays) return `${c.medicineName}: ${c.totalDays} দিনের মধ্যে ${c.currentDay ?? 1}ম দিন`;
+              return `${c.medicineName}: সময়কাল স্পষ্ট নয় — অনুগ্রহ করে ডাক্তার বা ফার্মাসিস্টের সঙ্গে নিশ্চিত করুন`;
+            });
+            coursesTextEn = partsEn.join(". ") + ".";
+            coursesTextBn = partsBn.join("। ") + "।";
+          }
+
+          if (medHub.prescriptions.length > 0) {
+            const latestRx = medHub.prescriptions[0];
+            const confirmedNames = latestRx.medicines
+              .filter((m) => m.reviewStatus === "confirmed")
+              .map((m) => [m.brandName, m.strengthValue, m.strengthUnit].filter(Boolean).join(" "));
+            const pendingReviewCount = latestRx.medicines.filter(
+              (m) => m.reviewStatus === "needs_review" || m.reviewStatus === "unreadable"
+            ).length;
+            prescriptionTextEn = `Latest prescription${latestRx.doctorName ? ` from ${latestRx.doctorName}` : ""}: ${
+              confirmedNames.length > 0
+                ? confirmedNames.join(", ")
+                : `${latestRx.medicines.length} medicine draft(s) awaiting review`
+            }.${pendingReviewCount > 0 ? ` ${pendingReviewCount} item(s) still need review or doctor clarification.` : ""}`;
+            prescriptionTextBn = `সর্বশেষ প্রেসক্রিপশন${latestRx.doctorName ? ` (${latestRx.doctorName})` : ""}: ${
+              confirmedNames.length > 0
+                ? confirmedNames.join(", ")
+                : `${latestRx.medicines.length}টি ওষুধ যাচাইয়ের অপেক্ষায় আছে`
+            }।${pendingReviewCount > 0 ? ` ${pendingReviewCount}টি নির্দেশনা এখনো যাচাই বা ডাক্তারের সাথে নিশ্চিত করা প্রয়োজন।` : ""}`;
+          }
+
+          const upcomingFu = medHub.followUps.find(
+            (f) => f.status === "confirmed" || f.status === "proposed"
+          );
+          if (upcomingFu) {
+            followUpTextEn = `Upcoming follow-up: ${upcomingFu.title}${upcomingFu.doctorName ? ` with ${upcomingFu.doctorName}` : ""}${
+              upcomingFu.scheduledDate
+                ? ` on ${upcomingFu.scheduledDate}`
+                : upcomingFu.relativeInstruction
+                  ? ` (${upcomingFu.relativeInstruction})`
+                  : ""
+            }.`;
+            followUpTextBn = `পরবর্তী সাক্ষাৎ: ${upcomingFu.title}${upcomingFu.doctorName ? ` (${upcomingFu.doctorName})` : ""}${
+              upcomingFu.scheduledDate
+                ? `, তারিখ ${upcomingFu.scheduledDate}`
+                : upcomingFu.relativeInstruction
+                  ? ` (${upcomingFu.relativeInstruction})`
+                  : ""
+            }।`;
           }
         }
 
@@ -315,6 +469,16 @@ export async function POST(request: Request) {
   const localReply = trySupportedLocalCommand(message, voiceLanguage, userName, {
     dosesTextEn,
     dosesTextBn,
+    morningDoseTextEn,
+    morningDoseTextBn,
+    lowStockTextEn,
+    lowStockTextBn,
+    coursesTextEn,
+    coursesTextBn,
+    prescriptionTextEn,
+    prescriptionTextBn,
+    followUpTextEn,
+    followUpTextBn,
     tasksTextEn,
     tasksTextBn,
     familyTextEn,
@@ -347,8 +511,8 @@ export async function POST(request: Request) {
     });
   }
 
-  // If the user explicitly asked to place a call, always require confirmation first
-  if (confirmationAction && localReply) {
+  // Prioritize deterministic server-verified answers for schedule, stock, prescription, or call confirmation queries
+  if (localReply) {
     return NextResponse.json({
       reply: localReply,
       source: "local-command",

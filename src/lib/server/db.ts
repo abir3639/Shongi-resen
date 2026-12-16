@@ -328,6 +328,248 @@ async function ensurePgBootstrap(
           updated_at_utc timestamptz NOT NULL DEFAULT now()
         )
       `);
+      // Idempotently ensure additive Medicines & Osudh Chokh columns & tables exist
+      await runRaw(`
+        DO $$
+        BEGIN
+          ALTER TABLE public.medication_schedules
+            ADD COLUMN IF NOT EXISTS strength_value text,
+            ADD COLUMN IF NOT EXISTS strength_unit text,
+            ADD COLUMN IF NOT EXISTS dosage_form text,
+            ADD COLUMN IF NOT EXISTS food_instruction text,
+            ADD COLUMN IF NOT EXISTS schedule_type text NOT NULL DEFAULT 'daily',
+            ADD COLUMN IF NOT EXISTS weekdays_json jsonb,
+            ADD COLUMN IF NOT EXISTS interval_hours integer,
+            ADD COLUMN IF NOT EXISTS start_date date,
+            ADD COLUMN IF NOT EXISTS end_date date,
+            ADD COLUMN IF NOT EXISTS duration_value integer,
+            ADD COLUMN IF NOT EXISTS duration_unit text,
+            ADD COLUMN IF NOT EXISTS duration_type text NOT NULL DEFAULT 'ongoing',
+            ADD COLUMN IF NOT EXISTS prescription_id uuid,
+            ADD COLUMN IF NOT EXISTS prescription_medicine_id uuid,
+            ADD COLUMN IF NOT EXISTS dose_quantity_num double precision,
+            ADD COLUMN IF NOT EXISTS dose_quantity_unit text,
+            ADD COLUMN IF NOT EXISTS skip_elapsed_on_start boolean NOT NULL DEFAULT false,
+            ADD COLUMN IF NOT EXISTS course_status text NOT NULL DEFAULT 'active',
+            ADD COLUMN IF NOT EXISTS course_notes text NOT NULL DEFAULT '';
+        EXCEPTION WHEN undefined_table THEN NULL;
+        END $$;
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.prescriptions (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          patient_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          uploaded_by_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          prescription_date date,
+          doctor_name text,
+          doctor_reg_no text,
+          hospital_name text,
+          patient_name_extracted text,
+          patient_mismatch_warning boolean NOT NULL DEFAULT false,
+          document_language text NOT NULL DEFAULT 'unknown',
+          extracted_text text NOT NULL DEFAULT '',
+          general_instructions_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          unresolved_fields_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          review_status text NOT NULL DEFAULT 'draft',
+          ai_provider text NOT NULL DEFAULT 'none',
+          ai_status text NOT NULL DEFAULT 'manual',
+          shared_with_family boolean NOT NULL DEFAULT false,
+          content_hash text,
+          duplicate_of_prescription_id uuid REFERENCES public.prescriptions(id) ON DELETE SET NULL,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.prescription_pages (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          prescription_id uuid NOT NULL REFERENCES public.prescriptions(id) ON DELETE CASCADE,
+          page_number integer NOT NULL DEFAULT 1,
+          mime_type text NOT NULL,
+          file_name text NOT NULL DEFAULT 'prescription',
+          original_data_url text NOT NULL,
+          processed_data_url text,
+          width integer,
+          height integer,
+          quality_report_json jsonb,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          UNIQUE (prescription_id, page_number)
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.prescription_medicines (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          prescription_id uuid NOT NULL REFERENCES public.prescriptions(id) ON DELETE CASCADE,
+          sort_order integer NOT NULL DEFAULT 0,
+          original_text text NOT NULL DEFAULT '',
+          brand_name text,
+          generic_name text,
+          dosage_form text,
+          strength_value text,
+          strength_unit text,
+          prescribed_quantity text,
+          prescribed_quantity_unit text,
+          administration_route text,
+          frequency_raw text,
+          morning_quantity double precision,
+          afternoon_quantity double precision,
+          evening_quantity double precision,
+          night_quantity double precision,
+          exact_time_instructions text,
+          interval_instructions text,
+          food_instructions text,
+          duration_value integer,
+          duration_unit text,
+          duration_type text NOT NULL DEFAULT 'unknown',
+          proposed_start_date date,
+          proposed_end_date date,
+          as_needed boolean NOT NULL DEFAULT false,
+          special_instructions text,
+          phases_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          source_page integer NOT NULL DEFAULT 1,
+          source_bbox_json jsonb,
+          field_evidence_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+          field_review_status_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+          unresolved_fields_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          review_status text NOT NULL DEFAULT 'needs_review',
+          needs_doctor_clarification boolean NOT NULL DEFAULT false,
+          confirmed_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          confirmed_at timestamptz,
+          linked_schedule_ids_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.prescription_investigations (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          prescription_id uuid REFERENCES public.prescriptions(id) ON DELETE SET NULL,
+          patient_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          name text NOT NULL,
+          notes text NOT NULL DEFAULT '',
+          status text NOT NULL DEFAULT 'proposed',
+          due_date date,
+          attachment_name text,
+          attachment_data_url text,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.follow_up_appointments (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          prescription_id uuid REFERENCES public.prescriptions(id) ON DELETE SET NULL,
+          patient_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          title text NOT NULL,
+          doctor_name text NOT NULL DEFAULT '',
+          hospital_name text NOT NULL DEFAULT '',
+          relative_instruction text NOT NULL DEFAULT '',
+          scheduled_date date,
+          notes text NOT NULL DEFAULT '',
+          status text NOT NULL DEFAULT 'proposed',
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.medicine_inventory (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          patient_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          schedule_group_key text NOT NULL,
+          primary_schedule_id uuid REFERENCES public.medication_schedules(id) ON DELETE SET NULL,
+          medicine_name text NOT NULL,
+          strength_label text NOT NULL DEFAULT '',
+          dosage_form text NOT NULL DEFAULT 'Tablet',
+          available_quantity double precision,
+          quantity_unit text NOT NULL DEFAULT 'tablets',
+          package_size integer,
+          purchase_date date,
+          expiry_date date,
+          batch_number text,
+          low_stock_threshold integer NOT NULL DEFAULT 5,
+          pharmacy_name text NOT NULL DEFAULT '',
+          pharmacy_phone text NOT NULL DEFAULT '',
+          updated_at timestamptz NOT NULL DEFAULT now(),
+          UNIQUE (patient_id, schedule_group_key)
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.medicine_inventory_transactions (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          inventory_id uuid NOT NULL REFERENCES public.medicine_inventory(id) ON DELETE CASCADE,
+          patient_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          delta_quantity double precision NOT NULL,
+          unit text NOT NULL,
+          reason text NOT NULL,
+          note text NOT NULL DEFAULT '',
+          actor_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          related_occurrence_id uuid REFERENCES public.dose_occurrences(id) ON DELETE SET NULL,
+          created_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.medicine_refill_requests (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          patient_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          inventory_id uuid REFERENCES public.medicine_inventory(id) ON DELETE SET NULL,
+          bazar_item_id uuid,
+          medicine_name text NOT NULL,
+          strength_label text NOT NULL DEFAULT '',
+          dosage_form text NOT NULL DEFAULT 'Tablet',
+          requested_quantity integer NOT NULL DEFAULT 1,
+          quantity_unit text NOT NULL DEFAULT 'tablets',
+          prescription_id uuid REFERENCES public.prescriptions(id) ON DELETE SET NULL,
+          assigned_to_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          status text NOT NULL DEFAULT 'requested',
+          purchased_by_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          purchased_quantity integer,
+          purchased_at timestamptz,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.medicine_voice_reminders (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          patient_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          schedule_id uuid REFERENCES public.medication_schedules(id) ON DELETE SET NULL,
+          recorded_by_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          medicine_label text NOT NULL DEFAULT '',
+          script_bn text NOT NULL DEFAULT '',
+          audio_data_url text NOT NULL,
+          enabled boolean NOT NULL DEFAULT true,
+          created_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.medicine_notification_settings (
+          user_id uuid PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+          discreet_lock_screen boolean NOT NULL DEFAULT false,
+          remind_upcoming boolean NOT NULL DEFAULT true,
+          remind_due boolean NOT NULL DEFAULT true,
+          remind_followup boolean NOT NULL DEFAULT true,
+          remind_low_stock boolean NOT NULL DEFAULT true,
+          remind_course_end boolean NOT NULL DEFAULT true,
+          remind_appointments boolean NOT NULL DEFAULT true,
+          remind_family_voice boolean NOT NULL DEFAULT true,
+          quiet_start text NOT NULL DEFAULT '22:30',
+          quiet_end text NOT NULL DEFAULT '07:00',
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.medicine_audit_events (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          patient_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          actor_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          event_type text NOT NULL,
+          entity_type text NOT NULL,
+          entity_id text NOT NULL,
+          summary text NOT NULL DEFAULT '',
+          created_at timestamptz NOT NULL DEFAULT now()
+        )
+      `);
     })().catch((err) => {
       globalForPg.__shongiPgBootstrapped = undefined;
       throw err;

@@ -22,6 +22,8 @@ import type {
   SosIncident,
   UserRole,
 } from "@/lib/domain/types";
+import type { MedicineScheduleType } from "@/lib/domain/medicine-types";
+import { shouldGenerateOccurrenceOnDate } from "@/lib/medicines/scheduler";
 import {
   deriveDoseState,
   getLastNDatesInTimezone,
@@ -1176,12 +1178,31 @@ export async function ensureDoseOccurrencesForDate(
     instructions: string;
     reminder_time: string;
     strip_image: string;
+    schedule_type: string | null;
+    weekdays_json: string | number[] | null;
+    start_date: string | null;
+    end_date: string | null;
+    skip_elapsed_on_start: number | boolean | null;
+    course_status: string | null;
   }>(
     "SELECT * FROM medication_schedules WHERE guardian_id = ? AND active = TRUE ORDER BY reminder_time ASC",
     [guardianId]
   );
 
   for (const sched of activeSchedules) {
+    const allowed = shouldGenerateOccurrenceOnDate({
+      localDate,
+      scheduleType: (sched.schedule_type as MedicineScheduleType) || "daily",
+      startDate: sched.start_date ? String(sched.start_date).slice(0, 10) : null,
+      endDate: sched.end_date ? String(sched.end_date).slice(0, 10) : null,
+      weekdays: parseJsonValue<number[] | null>(sched.weekdays_json, null),
+      reminderTime: sched.reminder_time,
+      timezone: tz,
+      skipElapsedOnStart: Boolean(sched.skip_elapsed_on_start),
+      courseStatus: sched.course_status ?? "active",
+    });
+    if (!allowed) continue;
+
     const scheduledForUtc = localDateTimeToUtcIso(
       localDate,
       sched.reminder_time,
@@ -1640,6 +1661,24 @@ export async function performDoseAction(
   );
 
   if (changed) {
+    if (
+      (input.action === "take" && previousStatus !== "taken") ||
+      (input.action === "undo" && previousStatus === "taken")
+    ) {
+      try {
+        const { syncInventoryForDoseAction } = await import("./medicines-service");
+        await syncInventoryForDoseAction({
+          guardianId: guardian.id,
+          actorId: guardian.id,
+          occurrenceId: occurrence.id,
+          scheduleId: occurrence.scheduleId,
+          action: input.action === "take" ? "take" : "undo",
+        });
+      } catch {
+        // Non-blocking: dose confirmation remains authoritative
+      }
+    }
+
     const caregivers = await getApprovedCaregiversForGuardian(
       guardian.id,
       "medicines"

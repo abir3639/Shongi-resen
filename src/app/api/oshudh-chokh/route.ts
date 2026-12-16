@@ -219,18 +219,30 @@ export async function POST(request: Request) {
     }
   }
 
-  // Fallback for live photo when Gemini key billing isn't enabled yet:
-  // Demonstrates Oshudh-Chokh + Duplicate-Brand Guard smoothly
-  const fallbackItem = BD_MEDICINE_CATALOG.amdocal;
-  const duplicateWarning = checkDuplicateGeneric(
-    fallbackItem.genericName,
-    fallbackItem.brandName,
-    activeMeds
-  );
+  // Honest error/unconfigured state for live photo scans — NEVER fabricate fake medicine OCR results!
+  if (!apiKey) {
+    return NextResponse.json(
+      {
+        error:
+          "AI strip scanning requires GEMINI_API_KEY configured on the server. Please verify the printed strip manually or use Osudh Chokh manual review.",
+        errorBn:
+          "এআই ওষুধ স্ক্যান চালু করতে সার্ভারে GEMINI_API_KEY যুক্ত করতে হবে। অনুগ্রহ করে সরাসরি পাতার লেখা দেখুন বা নিজ হাতে যাচাই করুন।",
+        aiConfigured: false,
+        source: "unconfigured",
+      },
+      { status: 503 }
+    );
+  }
 
-  return NextResponse.json<MedicineScanResult>({
-    ...fallbackItem,
-    source: "catalog",
-    duplicateWarning,
-  });
+  return NextResponse.json(
+    {
+      error:
+        "Could not read the uploaded medicine photo clearly right now. Please retake in bright light or check with a pharmacist.",
+      errorBn:
+        "এই মুহূর্তে ছবিটি পরিষ্কারভাবে পড়া যায়নি। উজ্জ্বল আলোতে আবার ছবি তুলুন বা ফার্মাসিস্টের সাথে যাচাই করুন।",
+      aiConfigured: true,
+      source: "provider_error",
+    },
+    { status: 502 }
+  );
 }

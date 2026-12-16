@@ -42,6 +42,7 @@ import { FamilyMomentsCard } from "@/features/today/FamilyMomentsCard";
 import { resolveDayPeriod } from "@/features/today/TodayGreeting";
 import { TodaysMemoryFrame } from "@/features/today/TodaysMemoryFrame";
 import { useTodayHub } from "@/features/today/useTodayHub";
+import { CaregiverMedicinesSection } from "@/features/medicines/CaregiverMedicinesSection";
 import { CaregiverShell, type CaregiverTab } from "./CaregiverShell";
 import { CaregiverSosPanel } from "./CaregiverSosPanel";
 import {
@@ -1208,6 +1209,15 @@ function ParentDetailColumn({
           </div>
         )}
       </section>
+
+      {/* 1b. Authorized Courses, Shared Prescriptions, Voice Reminders & Bazar Refills */}
+      {summary.grant.shareMedicines && (
+        <CaregiverMedicinesSection
+          parentId={p.id}
+          parentName={p.displayName}
+          lang={lang}
+        />
+      )}
 
       {/* 2. Today's Meals */}
       <section className="bg-white rounded-[24px] border border-[#EAEAEA] p-5 space-y-3 shadow-[0_4px_16px_rgba(25,25,25,0.03)]">
