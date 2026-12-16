@@ -1,0 +1,830 @@
+.cyeraRoot {
+  --cyera-loader-bg: #67218a;
+  --cyera-shadow: #1c052c;
+  --cyera-lit: #753b94;
+  --cyera-rim: #db9aff;
+  --cyera-lime: #c5ff80;
+  --cyera-cta-dark: #160424;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-wipe: cubic-bezier(0.76, 0, 0.24, 1);
+
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  overflow: hidden;
+  background: var(--cyera-shadow);
+  color: #ffffff;
+  opacity: 1;
+  transition: opacity 520ms var(--ease-out);
+  user-select: none;
+}
+
+.cyeraRootFadeOut {
+  opacity: 0;
+}
+
+/* Minimal Top Bar (revealed smoothly under the diagonal loader curtain) */
+.cyeraTopBar {
+  position: relative;
+  z-index: 32;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: max(1rem, env(safe-area-inset-top)) clamp(0.85rem, 3vw, 2.75rem) 0.5rem;
+  transition: opacity 420ms var(--ease-out);
+}
+
+@media (min-width: 768px) {
+  .cyeraTopBar {
+    gap: 1rem;
+    padding: max(1.25rem, env(safe-area-inset-top)) clamp(1.25rem, 3vw, 2.75rem) 0.5rem;
+  }
+}
+
+.cyeraTopRight {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+@media (min-width: 400px) {
+  .cyeraTopRight {
+    gap: 0.9rem;
+  }
+}
+
+.cyeraLangBtn {
+  min-block-size: 2.6rem;
+  padding-inline: 0.6rem;
+  border-radius: 0.65rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 0.85rem;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out);
+}
+
+@media (min-width: 400px) {
+  .cyeraLangBtn {
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
+    gap: 0.4rem;
+  }
+}
+
+.cyeraLangBtn:hover,
+.cyeraLangBtn:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.cyeraSignInBtn {
+  min-block-size: 2.6rem;
+  padding-inline: 0.95rem;
+  border-radius: 0.55rem;
+  background: #ffffff;
+  color: #160424;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 20px rgba(10, 2, 20, 0.28);
+  transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+}
+
+@media (min-width: 400px) {
+  .cyeraSignInBtn {
+    min-block-size: 2.75rem;
+    padding-inline: 1.35rem;
+    font-size: 0.875rem;
+  }
+}
+
+.cyeraSignInBtn:hover,
+.cyeraSignInBtn:focus-visible {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px rgba(10, 2, 20, 0.36);
+}
+
+/* =====================================================================
+   Loader & True Diagonal Clip-Path Curtain Wipe (`00:35 -> 00:39.5`)
+   The loader wordmark, beam, and 3D crystals stay anchored in place
+   while the diagonal polygon blade slices right-to-left across them!
+   ===================================================================== */
+.loaderCurtain {
+  position: absolute;
+  inset: 0;
+  z-index: 44;
+  background: var(--cyera-loader-bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  will-change: clip-path;
+  transition: clip-path 880ms var(--ease-wipe);
+}
+
+.loaderCurtainFull {
+  clip-path: polygon(0% 0%, 135% 0%, 105% 100%, 0% 100%);
+}
+
+.loaderCurtainMid {
+  clip-path: polygon(0% 0%, 64% 0%, 34% 100%, 0% 100%);
+}
+
+.loaderCurtainGone {
+  clip-path: polygon(0% 0%, 0% 0%, -30% 100%, 0% 100%);
+}
+
+/* Portrait diagonal polygon tuning so corners remain 100% covered with dramatic slant */
+@media (max-width: 767px) and (orientation: portrait) {
+  .loaderCurtainFull {
+    clip-path: polygon(0% 0%, 148% 0%, 112% 100%, 0% 100%);
+  }
+
+  .loaderCurtainMid {
+    clip-path: polygon(0% 0%, 72% 0%, 28% 100%, 0% 100%);
+  }
+
+  .loaderCurtainGone {
+    clip-path: polygon(0% 0%, -10% 0%, -46% 100%, 0% 100%);
+  }
+}
+
+.loaderCenterContent {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65rem;
+  text-align: center;
+}
+
+.loaderSubtitle {
+  font-size: 1.05rem;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+/* Hairline progress rule positioned below loader wordmark (expands symmetrically from center!) */
+.loaderRuleTrack {
+  position: absolute;
+  top: 81%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(22rem, 62vw);
+  height: 2.5px;
+  background: rgba(226, 174, 255, 0.42);
+  border-radius: 999px;
+  overflow: hidden;
+  z-index: 3;
+}
+
+.loaderRuleFill {
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+  border-radius: 999px;
+  transform-origin: center center;
+  transition: transform 240ms var(--ease-out);
+}
+
+/* =====================================================================
+   Hero Editorial Word-by-Word Typography + Morphing CTA (`00:40-00:44`)
+   ===================================================================== */
+.heroOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-inline: clamp(1.25rem, 6vw, 4rem);
+  padding-top: 2.5rem;
+  text-align: center;
+  pointer-events: none;
+}
+
+@media (max-width: 767px) {
+  .heroOverlay {
+    justify-content: flex-end;
+    padding-top: 0;
+    padding-block-end: calc(5.2rem + env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 359px) {
+  .heroTitle {
+    font-size: clamp(1.85rem, 8.2vw, 2.25rem);
+  }
+  .exploreBtnWrap {
+    margin-top: 1.35rem;
+  }
+  .exploreBtn {
+    min-width: 15.2rem;
+    height: 3.6rem;
+  }
+}
+
+/* Short mobile landscape (e.g., 667x375, 844x390) */
+@media (max-height: 520px) and (min-width: 500px) {
+  .heroOverlay {
+    justify-content: center;
+    align-items: flex-start;
+    text-align: left;
+    padding-inline: clamp(1.5rem, 6vw, 3.5rem);
+    padding-top: 1.5rem;
+    padding-block-end: 2.5rem;
+  }
+
+  .heroTitle {
+    max-width: 56vw;
+    font-size: clamp(1.65rem, 4.2vw, 2.5rem);
+  }
+
+  .exploreBtnWrap {
+    margin-top: 1rem;
+    min-height: 3.25rem;
+  }
+
+  .exploreBtn {
+    height: 3.25rem;
+    min-width: 14.5rem;
+    font-size: 0.92rem;
+    padding: 0 0.55rem 0 1.25rem;
+  }
+
+  .exploreArrowTileExpanded {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+}
+
+.heroTitle {
+  margin: 0;
+  max-width: min(76vw, 1280px);
+  font-weight: 500;
+  font-size: clamp(2.15rem, 4.9vw, 5.1rem);
+  line-height: 1.05;
+  letter-spacing: -0.042em;
+  color: #ffffff;
+  text-shadow: 0 8px 28px rgba(16, 2, 28, 0.42);
+}
+
+.heroTitle:lang(bn) {
+  font-family: var(--font-bengali), var(--font-sans);
+  font-size: clamp(1.95rem, 4.2vw, 4.1rem);
+  line-height: 1.32;
+  letter-spacing: normal;
+}
+
+@media (max-width: 767px) {
+  .heroTitle {
+    max-width: 92vw;
+  }
+}
+
+.wordLine {
+  display: block;
+}
+
+.wordToken {
+  display: inline-block;
+  will-change: transform, opacity;
+  transition:
+    opacity 440ms var(--ease-out),
+    transform 520ms var(--ease-out);
+}
+
+.wordHidden {
+  opacity: 0;
+  transform: translate3d(26px, 0, 0);
+}
+
+.wordVisible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.wordExit {
+  opacity: 0;
+  transform: translate3d(-18px, -4px, 0);
+  transition-duration: 280ms;
+}
+
+/* Signature Cyera Two-Stage Morphing CTA (`00:41.4 -> 00:42.4 -> 00:43.4 -> 00:44.0`) */
+.exploreBtnWrap {
+  margin-top: 2.35rem;
+  min-height: 4.1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.exploreBtn {
+  pointer-events: auto;
+  position: relative;
+  height: 4.1rem;
+  min-width: 17.5rem;
+  padding: 0 0.75rem 0 1.7rem;
+  border-radius: 1rem;
+  background: var(--cyera-cta-dark);
+  color: #ffffff;
+  border: 1px solid rgba(226, 174, 255, 0.2);
+  font-size: 1rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.65rem;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 18px 44px rgba(10, 2, 18, 0.45);
+  transition:
+    min-width 360ms var(--ease-out),
+    padding 360ms var(--ease-out),
+    gap 360ms var(--ease-out),
+    background-color 240ms var(--ease-out),
+    color 240ms var(--ease-out),
+    transform 320ms var(--ease-out),
+    opacity 280ms var(--ease-out),
+    border-color 240ms var(--ease-out);
+}
+
+.exploreBtnHidden {
+  opacity: 0;
+  transform: scaleX(0.55) translateY(8px);
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .exploreBtn:hover,
+  .exploreBtn:focus-visible {
+    background: #ffffff;
+    color: var(--cyera-cta-dark);
+    border-color: #ffffff;
+    transform: translateY(-2px);
+  }
+}
+
+.exploreBtn:focus-visible {
+  background: #ffffff;
+  color: var(--cyera-cta-dark);
+  border-color: #ffffff;
+}
+
+.exploreBtn:active {
+  transform: scale(0.975);
+}
+
+/* Stage 1 (dot) -> Stage 2 (rounded arrow tile) */
+.exploreArrowTile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.62rem;
+  height: 0.62rem;
+  border-radius: 0.2rem;
+  background: #ffffff;
+  color: var(--cyera-cta-dark);
+  flex-shrink: 0;
+  transition:
+    width 360ms var(--ease-out),
+    height 360ms var(--ease-out),
+    border-radius 360ms var(--ease-out),
+    background-color 240ms var(--ease-out),
+    color 240ms var(--ease-out);
+}
+
+.exploreArrowTileExpanded {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.65rem;
+}
+
+.exploreArrowIcon {
+  opacity: 0;
+  transform: translateX(-6px);
+  transition:
+    opacity 220ms var(--ease-out) 110ms,
+    transform 260ms var(--ease-out) 110ms;
+}
+
+.exploreArrowTileExpanded .exploreArrowIcon {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .exploreBtn:hover .exploreArrowTile,
+  .exploreBtn:focus-visible .exploreArrowTile {
+    background: var(--cyera-cta-dark);
+    color: #ffffff;
+  }
+
+  .exploreBtn:hover .exploreArrowTileExpanded .exploreArrowIcon,
+  .exploreBtn:focus-visible .exploreArrowTileExpanded .exploreArrowIcon {
+    transform: translateX(3px);
+  }
+}
+
+.exploreBtn:focus-visible .exploreArrowTile {
+  background: var(--cyera-cta-dark);
+  color: #ffffff;
+}
+
+.exploreLabel {
+  white-space: nowrap;
+  transition: opacity 150ms var(--ease-out);
+}
+
+/* Activation Contraction into Glowing White Square (`t_44_0.png`!) */
+.exploreBtnContracting {
+  min-width: 4.1rem;
+  width: 4.1rem;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  background: #ffffff;
+  border-color: #ffffff;
+  color: transparent;
+  transform: scale(0.96);
+  box-shadow: 0 0 36px rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+
+.exploreBtnContracting .exploreLabel {
+  opacity: 0;
+  width: 0;
+  overflow: hidden;
+}
+
+.exploreBtnContracting .exploreArrowTile {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+/* =====================================================================
+   Narrative Side Beats (`rings`, `guardian`, `caregiver`)
+   ===================================================================== */
+.storyLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 24;
+  pointer-events: none;
+}
+
+/* Rings Opposing Side Copy (00:46.2) */
+.ringsCopyWrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: clamp(1.5rem, 11vw, 12.5rem);
+  transition: opacity 380ms var(--ease-out);
+}
+
+.ringsSideLabel {
+  font-size: clamp(1.45rem, 2.55vw, 2.65rem);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  max-width: 28vw;
+  text-shadow: 0 4px 20px rgba(18, 3, 30, 0.45);
+}
+
+.ringsSideLabel:lang(bn) {
+  font-family: var(--font-bengali), var(--font-sans);
+  letter-spacing: normal;
+  line-height: 1.3;
+}
+
+@media (max-width: 767px) {
+  .ringsCopyWrap {
+    flex-direction: column;
+    justify-content: space-between;
+    padding-block: calc(4.75rem + env(safe-area-inset-top)) calc(5.5rem + env(safe-area-inset-bottom));
+    text-align: center;
+  }
+
+  .ringsSideLabel {
+    max-width: 88vw;
+  }
+}
+
+@media (max-height: 520px) and (min-width: 500px) {
+  .ringsCopyWrap {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-block: 0;
+    padding-inline: clamp(1.25rem, 5vw, 3.5rem);
+    text-align: left;
+  }
+
+  .ringsSideLabel {
+    font-size: clamp(1.2rem, 2.4vw, 1.8rem);
+    max-width: 28vw;
+  }
+}
+
+/* Guardian (left half centered, matching `00:49.9`) & Caregiver (right half centered, matching `00:52.4`) */
+.sideNarrativeBlock {
+  position: absolute;
+  top: 49%;
+  transform: translateY(-50%);
+  width: min(35vw, 520px);
+  text-align: center;
+  transition:
+    opacity 380ms var(--ease-out),
+    transform 460ms var(--ease-out),
+    visibility 380ms var(--ease-out);
+}
+
+.sideNarrativeLeft {
+  left: clamp(2.5rem, 15.5vw, 18.5rem);
+}
+
+.sideNarrativeRight {
+  right: clamp(2.5rem, 10.5vw, 12rem);
+}
+
+.sideNarrativeHidden {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(calc(-50% + 14px));
+  pointer-events: none;
+}
+
+.sideNarrativeVisible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(-50%);
+}
+
+.sideHeading {
+  margin: 0 0 0.85rem;
+  font-size: clamp(1.75rem, 2.7vw, 2.75rem);
+  font-weight: 600;
+  letter-spacing: -0.032em;
+  line-height: 1.12;
+  color: #ffffff;
+  text-shadow: 0 4px 22px rgba(18, 3, 30, 0.45);
+}
+
+.sideHeading:lang(bn) {
+  font-family: var(--font-bengali), var(--font-sans);
+  letter-spacing: normal;
+  line-height: 1.3;
+}
+
+.sideBody {
+  margin: 0 auto;
+  max-width: 34rem;
+  font-size: clamp(1rem, 1.38vw, 1.35rem);
+  font-weight: 400;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 2px 14px rgba(18, 3, 30, 0.35);
+}
+
+.sideBody:lang(bn) {
+  font-family: var(--font-bengali), var(--font-sans);
+  line-height: 1.65;
+}
+
+@media (max-width: 767px) {
+  .sideNarrativeBlock {
+    top: auto;
+    bottom: calc(5.2rem + env(safe-area-inset-bottom));
+    left: 1.25rem;
+    right: 1.25rem;
+    width: auto;
+    transform: none;
+  }
+
+  .sideNarrativeHidden {
+    transform: translateY(14px);
+  }
+
+  .sideNarrativeVisible {
+    transform: translateY(0);
+  }
+}
+
+@media (max-height: 520px) and (min-width: 500px) {
+  .sideNarrativeBlock {
+    top: 48%;
+    bottom: auto;
+    width: 44vw;
+    transform: translateY(-50%);
+  }
+
+  .sideNarrativeLeft {
+    left: clamp(1.25rem, 5vw, 3.5rem);
+    right: auto;
+  }
+
+  .sideNarrativeRight {
+    right: clamp(1.25rem, 5vw, 3.5rem);
+    left: auto;
+  }
+
+  .sideHeading {
+    font-size: clamp(1.35rem, 3vw, 1.95rem);
+    margin-bottom: 0.45rem;
+  }
+
+  .sideBody {
+    font-size: clamp(0.88rem, 1.6vw, 1.05rem);
+    line-height: 1.4;
+  }
+
+  .caregiverCtaBtn {
+    margin-top: 0.85rem;
+    min-height: 2.9rem;
+    padding: 0.3rem 0.4rem 0.3rem 1.1rem;
+    font-size: 0.88rem;
+  }
+
+  .caregiverCtaArrow {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  .bottomActionsRow {
+    margin-bottom: 0.45rem;
+  }
+
+  .skipGhostBtn {
+    min-block-size: 2.25rem;
+    font-size: 0.82rem;
+  }
+}
+
+.caregiverCtaBtn {
+  pointer-events: auto;
+  margin-top: 1.75rem;
+  min-height: 3.5rem;
+  padding: 0.4rem 0.5rem 0.4rem 1.45rem;
+  border-radius: 0.95rem;
+  background: #ffffff;
+  color: #160424;
+  border: none;
+  font-size: 0.98rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 1rem;
+  cursor: pointer;
+  box-shadow: 0 16px 38px rgba(12, 2, 22, 0.4);
+  transition: transform 220ms var(--ease-out), box-shadow 220ms var(--ease-out);
+}
+
+.caregiverCtaBtn:hover,
+.caregiverCtaBtn:focus-visible {
+  transform: translateY(-2px);
+  box-shadow: 0 20px 44px rgba(255, 89, 0, 0.28);
+}
+
+.caregiverCtaArrow {
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 0.6rem;
+  background: linear-gradient(135deg, #ff8a42 0%, #ff5900 100%);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 220ms var(--ease-out);
+}
+
+.caregiverCtaBtn:hover .caregiverCtaArrow,
+.caregiverCtaBtn:focus-visible .caregiverCtaArrow {
+  transform: translateX(3px);
+}
+
+/* =====================================================================
+   Bottom Clean Skip / Pause + 4-Segment Edge Timeline Bar (`00:45-00:52`)
+   ===================================================================== */
+.bottomHud {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 48;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.bottomActionsRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-bottom: max(1.1rem, env(safe-area-inset-bottom));
+}
+
+.skipGhostBtn {
+  pointer-events: auto;
+  min-block-size: 2.75rem;
+  padding-inline: 1rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 0.92rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  transition: color 180ms var(--ease-out), background-color 180ms var(--ease-out), border-color 180ms var(--ease-out);
+}
+
+.skipGhostBtn:hover,
+.skipGhostBtn:focus-visible {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.timelineSegments {
+  pointer-events: auto;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 0;
+  opacity: 0;
+  transition: opacity 380ms var(--ease-out);
+}
+
+.timelineSegmentsVisible {
+  opacity: 1;
+}
+
+.timelineTrackBtn {
+  position: relative;
+  height: 14px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: flex-end;
+}
+
+.timelineBarBg {
+  width: 100%;
+  height: 3.5px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+  transition: height 160ms var(--ease-out);
+}
+
+.timelineTrackBtn:hover .timelineBarBg,
+.timelineTrackBtn:focus-visible .timelineBarBg {
+  height: 6px;
+}
+
+.timelineBarFill {
+  height: 100%;
+  width: 100%;
+  background: #ffffff;
+  transform-origin: left center;
+  transition: transform 140ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loaderCurtain,
+  .wordToken,
+  .exploreBtn,
+  .exploreArrowTile,
+  .sideNarrativeBlock,
+  .caregiverCtaBtn {
+    transition: none !important;
+  }
+}

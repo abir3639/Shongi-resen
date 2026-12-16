@@ -6,20 +6,23 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
-import {
-  buildCurrentWeekChecklist,
-  createInitialState,
-  generateCompanionReply,
-} from "./mock-data";
+import type {
+  AuthProfile,
+  CaregiverOverviewPayload,
+  GuardianTodayPayload,
+  MealAdequacy,
+  MealSlot,
+  SosIncident,
+} from "@/lib/domain/types";
+import { createInitialState, generateCompanionReply } from "./mock-data";
 import type {
   AccessibilitySettings,
   BazarCartItem,
-  BazarOrderStatus,
   EmergencyContact,
   FamilyAlert,
-  FamilyBazarOrder,
   FamilyContact,
   FoodDiaryEntry,
   Language,
@@ -27,13 +30,52 @@ import type {
   MoodLevel,
   ScheduledCall,
   ShongiStoreState,
-  SugarReading,
   SugarTiming,
 } from "./types";
 
-const STORAGE_KEY = "shongi.web.state.v1";
+const A11Y_STORAGE_KEY = "shongi.a11y.prefs.v1";
+const LEGACY_STORAGE_KEY = "shongi.web.state.v1";
+const PENDING_QUEUE_PREFIX = "shongi.pending.";
+
+export type SyncStatus = "idle" | "syncing" | "synced" | "offline" | "error";
+
+export interface PendingWriteItem {
+  id: string;
+  url: string;
+  method: "POST" | "PATCH" | "PUT" | "DELETE";
+  body?: unknown;
+  createdAt: string;
+}
+
+export interface LegacyImportCandidate {
+  medications: {
+    label: string;
+    genericName?: string;
+    dosage?: string;
+    instructions?: string;
+    reminderTime: string;
+  }[];
+  emergencyContact: { name: string; relationship?: string; phone: string } | null;
+  homeAddress: string;
+  bloodGroup: string;
+}
 
 interface ShongiContextValue {
+  // Authoritative authenticated server state
+  authLoading: boolean;
+  sessionProfile: AuthProfile | null;
+  guardianData: GuardianTodayPayload | null;
+  caregiverData: CaregiverOverviewPayload | null;
+  syncStatus: SyncStatus;
+  lastSyncedAt: string | null;
+  pendingWrites: PendingWriteItem[];
+  realtimeConnected: boolean;
+  legacyCandidate: LegacyImportCandidate | null;
+  dismissLegacyCandidate: () => void;
+  importLegacyCandidate: () => Promise<void>;
+  refreshSessionAndData: () => Promise<void>;
+  signOutReal: () => Promise<void>;
+  // Legacy / shared UI state adapter
   state: ShongiStoreState;
   hydrated: boolean;
   toast: string | null;
@@ -43,12 +85,17 @@ interface ShongiContextValue {
   completeWelcome: (userName?: string) => void;
   signInDemo: (name: string, email: string) => void;
   signOutDemo: () => void;
-  // Wellness & Vitals
+  // Guardian Actions (server-backed when authenticated)
   submitDailyCheckIn: (mood: MoodLevel, note?: string) => void;
+  sendQuickImOkay: (note?: string) => Promise<void>;
   incrementWater: () => void;
   addSteps: (amount: number) => void;
-  // Medications
   toggleMedicationTaken: (id: string) => void;
+  performDoseAction: (
+    occurrenceId: string,
+    action: "take" | "skip" | "snooze" | "undo",
+    options?: { snoozeMinutes?: number; reason?: string }
+  ) => Promise<void>;
   snoozeMedication: (id: string, minutes?: number) => void;
   saveMedVoiceClip: (id: string, audioDataUrl?: string) => void;
   addMedication: (input: {
@@ -60,33 +107,12 @@ interface ShongiContextValue {
   }) => void;
   deleteMedication: (id: string) => void;
   toggleAdherenceDay: (date: string) => void;
-  // Parent Safety & Family Alerts
-  pushFamilyAlert: (
-    alert: Omit<FamilyAlert, "id" | "createdAt" | "acknowledged">
-  ) => void;
-  acknowledgeFamilyAlert: (id: string) => void;
-  updateMedicalProfile: (patch: Partial<MedicalSafetyProfile>) => void;
-  // Shongi Bazar & Family Checkout
-  addBazarItems: (items: BazarCartItem[]) => void;
-  removeBazarItem: (id: string) => void;
-  swapBazarItemToHealthy: (id: string) => void;
-  clearBazarCart: () => void;
-  toggleMonthlyEssential: (id: string) => void;
-  addMonthlyBundleToCart: () => void;
-  submitFamilyBazarOrder: () => FamilyBazarOrder | null;
-  payFamilyBazarOrder: (orderId: string, paidBy: string, method: string) => void;
-  advanceBazarOrderStatus: (orderId: string) => void;
-  // Blood Sugar Tracking
-  addSugarReading: (mmol: number, timing: SugarTiming) => void;
-  deleteSugarReading: (id: string) => void;
-  // Connect: Contacts, Calls, Messages, Community
-  addContact: (input: Omit<FamilyContact, "id" | "initials" | "avatarColor">) => void;
-  addCall: (input: Omit<ScheduledCall, "id">) => void;
-  deleteCall: (id: string) => void;
-  sendFamilyReply: (messageId: string, text: string) => void;
-  markMessageRead: (messageId: string) => void;
-  toggleCommunityJoin: (id: string) => void;
-  // Services: Food & Companion
+  // Meals
+  logMeal: (input: {
+    mealSlot: MealSlot;
+    adequacy: MealAdequacy;
+    foodNote?: string;
+  }) => Promise<void>;
   addFoodEntry: (
     input: Omit<FoodDiaryEntry, "id" | "loggedAt" | "timeLabel"> & {
       timeLabel?: string;
@@ -98,6 +124,43 @@ interface ShongiContextValue {
   ) => void;
   deleteFoodEntry: (id: string) => void;
   toggleFavoriteRecipe: (recipeId: string) => void;
+  // Games
+  sendGameEvent: (input: {
+    sessionId?: string;
+    gameKind: string;
+    gameTitle: string;
+    action: "start" | "heartbeat" | "pause" | "complete" | "abandon";
+    activeSecondsDelta?: number;
+  }) => Promise<string | null>;
+  // SOS & Alerts
+  triggerSos: (options?: { isTest?: boolean }) => Promise<SosIncident | null>;
+  cancelSos: (incidentId: string) => Promise<void>;
+  resolveSos: (incidentId: string) => Promise<void>;
+  acknowledgeSos: (incidentId: string) => Promise<void>;
+  pushFamilyAlert: (
+    alert: Omit<FamilyAlert, "id" | "createdAt" | "acknowledged">
+  ) => void;
+  acknowledgeFamilyAlert: (id: string) => void;
+  updateMedicalProfile: (patch: Partial<MedicalSafetyProfile>) => void;
+  // Bazar & Sugar & Contacts
+  addBazarItems: (items: BazarCartItem[]) => void;
+  removeBazarItem: (id: string) => void;
+  swapBazarItemToHealthy: (id: string) => void;
+  clearBazarCart: () => void;
+  toggleMonthlyEssential: (id: string) => void;
+  addMonthlyBundleToCart: () => void;
+  submitFamilyBazarOrder: () => null;
+  payFamilyBazarOrder: (orderId: string, paidBy: string, method: string) => void;
+  advanceBazarOrderStatus: (orderId: string) => void;
+  addSugarReading: (mmol: number, timing: SugarTiming) => void;
+  deleteSugarReading: (id: string) => void;
+  addContact: (input: Omit<FamilyContact, "id" | "initials" | "avatarColor">) => void;
+  addCall: (input: Omit<ScheduledCall, "id">) => void;
+  deleteCall: (id: string) => void;
+  sendFamilyReply: (messageId: string, text: string) => void;
+  markMessageRead: (messageId: string) => void;
+  toggleCommunityJoin: (id: string) => void;
+  // Companion
   sendCompanionMessage: (
     content: string,
     voiceLanguage?: "bn-BD" | "en-US"
@@ -106,17 +169,137 @@ interface ShongiContextValue {
   companionNotice: string | null;
   companionSource: "gemini" | "fallback" | null;
   clearCompanionChat: () => void;
-  // Emergency & Reset
   saveEmergencyContact: (contact: EmergencyContact) => void;
   resetDemoData: () => void;
 }
 
 const ShongiContext = createContext<ShongiContextValue | null>(null);
 
-const AVATAR_PALETTE = ["#E8C5B0", "#C5D7CA", "#DFD5EC", "#F2D5CE", "#CBE0F2"];
+function emptyGuardianState(profile: AuthProfile): ShongiStoreState {
+  return {
+    profile: {
+      id: profile.id,
+      name: profile.displayName,
+      fullName: profile.fullName,
+      email: profile.email,
+      timezone: profile.timezone,
+      language: profile.language,
+      isSignedIn: true,
+      hasSeenWelcome: true,
+    },
+    a11y: { largeText: false, highContrast: false, reducedMotion: false },
+    medications: [],
+    weekChecklist: [],
+    vitals: {
+      steps: 0,
+      stepsGoal: 6000,
+      heartRate: 0,
+      sleepHours: 0,
+      sleepMinutes: 0,
+      waterCups: 0,
+      waterGoal: 8,
+      dailyCheckInDone: false,
+    },
+    contacts: [],
+    calls: [],
+    messages: [],
+    community: [],
+    foodDiary: [],
+    dailyCalorieGoal: 1800,
+    favoriteRecipeIds: [],
+    companionMessages: [
+      {
+        id: "comp-welcome",
+        role: "assistant",
+        content:
+          profile.language === "bn"
+            ? "নমস্কার! আমি সঙ্গী। আজ আপনার দিন কেমন কাটছে?"
+            : "Hello! I am Shongi, your friendly companion. How is your day going?",
+        createdAt: "",
+      },
+    ],
+    emergencyContact: { name: "", relationship: "", phone: "" },
+    medicalProfile: {
+      bloodGroup: "",
+      allergies: [],
+      conditions: [],
+      homeAddress: "",
+    },
+    familyAlerts: [],
+    bazarCart: [],
+    monthlyEssentials: createInitialState().monthlyEssentials,
+    bazarOrders: [],
+    sugarReadings: [],
+  };
+}
+
+function detectLegacyImportCandidate(): LegacyImportCandidate | null {
+  try {
+    const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ShongiStoreState>;
+    const defaults = createInitialState();
+    const defaultLabels = new Set(defaults.medications.map((m) => m.label));
+    const customMeds = (parsed.medications ?? []).filter(
+      (m) => m.label && !defaultLabels.has(m.label)
+    );
+    const customEmergency =
+      parsed.emergencyContact &&
+      parsed.emergencyContact.phone &&
+      parsed.emergencyContact.phone !== defaults.emergencyContact.phone
+        ? parsed.emergencyContact
+        : null;
+    const customAddr =
+      parsed.medicalProfile?.homeAddress &&
+      parsed.medicalProfile.homeAddress !== defaults.medicalProfile.homeAddress
+        ? parsed.medicalProfile.homeAddress
+        : "";
+
+    if (!customMeds.length && !customEmergency && !customAddr) return null;
+
+    return {
+      medications: customMeds.map((m) => ({
+        label: m.label,
+        genericName: m.genericName,
+        dosage: m.dosage,
+        instructions: m.instructions,
+        reminderTime: m.reminderTime,
+      })),
+      emergencyContact: customEmergency,
+      homeAddress: customAddr,
+      bloodGroup: parsed.medicalProfile?.bloodGroup ?? "",
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function ShongiProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<ShongiStoreState>(() => createInitialState());
+  const [authLoading, setAuthLoading] = useState(true);
+  const [sessionProfile, setSessionProfile] = useState<AuthProfile | null>(null);
+  const [guardianData, setGuardianData] = useState<GuardianTodayPayload | null>(null);
+  const [caregiverData, setCaregiverData] = useState<CaregiverOverviewPayload | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("idle");
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [pendingWrites, setPendingWrites] = useState<PendingWriteItem[]>([]);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [legacyCandidate, setLegacyCandidate] = useState<LegacyImportCandidate | null>(null);
+
+  const [a11y, setA11y] = useState<AccessibilitySettings>({
+    largeText: false,
+    highContrast: false,
+    reducedMotion: false,
+  });
+  const [localLanguage, setLocalLanguage] = useState<Language>("en");
+  const [companionMessages, setCompanionMessages] = useState(
+    createInitialState().companionMessages
+  );
+  const [favoriteRecipeIds, setFavoriteRecipeIds] = useState<string[]>([]);
+  const [localVitals, setLocalVitals] = useState({
+    waterCups: 0,
+    steps: 0,
+  });
+
   const [hydrated, setHydrated] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [companionLoading, setCompanionLoading] = useState(false);
@@ -124,6 +307,14 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
   const [companionSource, setCompanionSource] = useState<
     "gemini" | "fallback" | null
   >(null);
+
+  const pendingRef = useRef<PendingWriteItem[]>([]);
+  const syncingRef = useRef(false);
+  const sessionProfileRef = useRef<AuthProfile | null>(null);
+
+  useEffect(() => {
+    sessionProfileRef.current = sessionProfile;
+  }, [sessionProfile]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -135,72 +326,26 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(id);
   }, [toast]);
 
-  // Hydrate from localStorage on client
+  // Load accessibility preferences from localStorage (UI comfort only, never PHI)
   useEffect(() => {
     const id = setTimeout(() => {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as Partial<ShongiStoreState>;
-          setState((prev) => ({
-            ...prev,
-            ...parsed,
-            profile: { ...prev.profile, ...(parsed.profile ?? {}) },
-            a11y: { ...prev.a11y, ...(parsed.a11y ?? {}) },
-            vitals: { ...prev.vitals, ...(parsed.vitals ?? {}) },
-            emergencyContact: {
-              ...prev.emergencyContact,
-              ...(parsed.emergencyContact ?? {}),
-            },
-            medicalProfile: {
-              ...prev.medicalProfile,
-              ...(parsed.medicalProfile ?? {}),
-            },
-            familyAlerts: parsed.familyAlerts ?? prev.familyAlerts,
-            bazarCart: parsed.bazarCart ?? prev.bazarCart,
-            monthlyEssentials:
-              parsed.monthlyEssentials ?? prev.monthlyEssentials,
-            bazarOrders: parsed.bazarOrders ?? prev.bazarOrders,
-            sugarReadings: parsed.sugarReadings ?? prev.sugarReadings,
-            medications: (parsed.medications ?? prev.medications).map((m, idx) => ({
-              ...m,
-              genericName:
-                m.genericName ||
-                (m.label.toLowerCase().includes("amlodipine") ||
-                m.label.toLowerCase().includes("camlo")
-                  ? "Amlodipine"
-                  : m.label.toLowerCase().includes("vitamin d")
-                    ? "Cholecalciferol (Vitamin D3)"
-                    : "General Supplement"),
-              stripImage:
-                m.stripImage ||
-                (idx % 2 === 0
-                  ? "/images/med-strip-bp.jpg"
-                  : "/images/med-strip-vitamin.jpg"),
-              childVoiceScriptBn:
-                m.childVoiceScriptBn ||
-                `মা, এখন ${m.label} খাওয়ার সময় হয়েছে। অনুগ্রহ করে এক গ্লাস পানি দিয়ে ওষুধটা খেয়ে নাও।`,
-            })),
-            dailyCalorieGoal: parsed.dailyCalorieGoal ?? prev.dailyCalorieGoal,
-            favoriteRecipeIds:
-              parsed.favoriteRecipeIds ?? prev.favoriteRecipeIds,
-            foodDiary: (parsed.foodDiary ?? prev.foodDiary).map((entry) => ({
-              ...entry,
-              calories: entry.calories ?? 380,
-              protein: entry.protein ?? 18,
-              carbs: entry.carbs ?? 46,
-              fat: entry.fat ?? 12,
-              timeLabel: entry.timeLabel ?? "12:30 PM",
-            })),
-          }));
-        } else {
-          setState((prev) => ({
-            ...prev,
-            weekChecklist: buildCurrentWeekChecklist(),
-          }));
+        const rawA11y = localStorage.getItem(A11Y_STORAGE_KEY);
+        if (rawA11y) {
+          const parsed = JSON.parse(rawA11y) as Partial<
+            AccessibilitySettings & { language?: Language }
+          >;
+          setA11y({
+            largeText: Boolean(parsed.largeText),
+            highContrast: Boolean(parsed.highContrast),
+            reducedMotion: Boolean(parsed.reducedMotion),
+          });
+          if (parsed.language === "bn" || parsed.language === "en") {
+            setLocalLanguage(parsed.language);
+          }
         }
       } catch {
-        // Fall back to fresh sample data
+        // ignore
       } finally {
         setHydrated(true);
       }
@@ -208,170 +353,433 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(id);
   }, []);
 
-  // Persist to localStorage after hydration
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(
+        A11Y_STORAGE_KEY,
+        JSON.stringify({ ...a11y, language: sessionProfile?.language ?? localLanguage })
+      );
     } catch {
-      // Ignore storage quota errors
+      // ignore
     }
-  }, [state, hydrated]);
+  }, [a11y, hydrated, localLanguage, sessionProfile?.language]);
 
-  // Apply senior accessibility classes + document language on <html>
+  const effectiveLang: Language = sessionProfile?.language ?? localLanguage;
+
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle("a11y-large-text", state.a11y.largeText);
-    root.classList.toggle("a11y-high-contrast", state.a11y.highContrast);
-    root.classList.toggle("a11y-reduced-motion", state.a11y.reducedMotion);
-    root.lang = state.profile.language;
-  }, [state.a11y, state.profile.language]);
+    root.classList.toggle("a11y-large-text", a11y.largeText);
+    root.classList.toggle("a11y-high-contrast", a11y.highContrast);
+    root.classList.toggle("a11y-reduced-motion", a11y.reducedMotion);
+    root.lang = effectiveLang;
+  }, [a11y, effectiveLang]);
 
-  const setLanguage = useCallback((language: Language) => {
-    setState((prev) => ({
-      ...prev,
-      profile: { ...prev.profile, language },
-    }));
+  const persistPendingQueue = useCallback(
+    (userId: string, queue: PendingWriteItem[]) => {
+      pendingRef.current = queue;
+      setPendingWrites(queue);
+      try {
+        if (queue.length === 0) {
+          localStorage.removeItem(`${PENDING_QUEUE_PREFIX}${userId}`);
+        } else {
+          localStorage.setItem(
+            `${PENDING_QUEUE_PREFIX}${userId}`,
+            JSON.stringify(queue)
+          );
+        }
+      } catch {
+        // ignore
+      }
+    },
+    []
+  );
+
+  const loadPendingQueue = useCallback((userId: string) => {
+    try {
+      const raw = localStorage.getItem(`${PENDING_QUEUE_PREFIX}${userId}`);
+      if (raw) {
+        const list = JSON.parse(raw) as PendingWriteItem[];
+        pendingRef.current = list;
+        setPendingWrites(list);
+      } else {
+        pendingRef.current = [];
+        setPendingWrites([]);
+      }
+    } catch {
+      pendingRef.current = [];
+      setPendingWrites([]);
+    }
   }, []);
+
+  const fetchRolePayload = useCallback(async (profile: AuthProfile | null) => {
+    if (!profile) {
+      setGuardianData(null);
+      setCaregiverData(null);
+      setSyncStatus("idle");
+      return;
+    }
+
+    setSyncStatus("syncing");
+    try {
+      if (profile.role === "guardian") {
+        const res = await fetch("/api/guardian/today", { cache: "no-store" });
+        if (res.ok) {
+          const data = (await res.json()) as GuardianTodayPayload;
+          setGuardianData(data);
+          setCaregiverData(null);
+          setSyncStatus("synced");
+          setLastSyncedAt(new Date().toISOString());
+          return;
+        }
+      } else {
+        const res = await fetch("/api/caregiver/overview", { cache: "no-store" });
+        if (res.ok) {
+          const data = (await res.json()) as CaregiverOverviewPayload;
+          setCaregiverData(data);
+          setGuardianData(null);
+          setSyncStatus("synced");
+          setLastSyncedAt(new Date().toISOString());
+          return;
+        }
+      }
+      setSyncStatus("error");
+    } catch {
+      setSyncStatus(
+        typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "error"
+      );
+    }
+  }, []);
+
+  const flushPendingQueue = useCallback(
+    async (profile: AuthProfile) => {
+      if (syncingRef.current || pendingRef.current.length === 0) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setSyncStatus("offline");
+        return;
+      }
+      syncingRef.current = true;
+      setSyncStatus("syncing");
+      try {
+        const remaining: PendingWriteItem[] = [];
+        let broken = false;
+        for (const item of pendingRef.current) {
+          if (broken) {
+            remaining.push(item);
+            continue;
+          }
+          try {
+            const res = await fetch(item.url, {
+              method: item.method,
+              headers: { "Content-Type": "application/json" },
+              body: item.body !== undefined ? JSON.stringify(item.body) : undefined,
+            });
+            if (!res.ok && res.status >= 500) {
+              broken = true;
+              remaining.push(item);
+            }
+          } catch {
+            broken = true;
+            remaining.push(item);
+          }
+        }
+        persistPendingQueue(profile.id, remaining);
+        await fetchRolePayload(profile);
+      } finally {
+        syncingRef.current = false;
+      }
+    },
+    [fetchRolePayload, persistPendingQueue]
+  );
+
+  const refreshSessionAndData = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/me", { cache: "no-store" });
+      if (!res.ok) {
+        setSessionProfile(null);
+        setGuardianData(null);
+        setCaregiverData(null);
+        return;
+      }
+      const { profile } = (await res.json()) as { profile: AuthProfile | null };
+      setSessionProfile(profile);
+      if (profile) {
+        loadPendingQueue(profile.id);
+        if (profile.role === "guardian") {
+          setLegacyCandidate(detectLegacyImportCandidate());
+        } else {
+          setLegacyCandidate(null);
+        }
+        await fetchRolePayload(profile);
+      } else {
+        setGuardianData(null);
+        setCaregiverData(null);
+      }
+    } catch {
+      setSyncStatus(
+        typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "error"
+      );
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [fetchRolePayload, loadPendingQueue]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void refreshSessionAndData();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [refreshSessionAndData]);
+
+  // Online/offline listeners + auto-flush pending writes on reconnect
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOnline = () => {
+      if (sessionProfile) {
+        void flushPendingQueue(sessionProfile);
+      }
+    };
+    const handleOffline = () => {
+      setSyncStatus("offline");
+      setRealtimeConnected(false);
+    };
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [flushPendingQueue, sessionProfile]);
+
+  // Real-time SSE subscription while signed in
+  const sessionUserId = sessionProfile?.id ?? null;
+  useEffect(() => {
+    if (!sessionUserId) {
+      return;
+    }
+
+    const source = new EventSource("/api/realtime/stream");
+    source.addEventListener("connected", () => {
+      setRealtimeConnected(true);
+    });
+    source.addEventListener("shongi", (event) => {
+      try {
+        const parsed = JSON.parse((event as MessageEvent).data) as {
+          type?: string;
+        };
+        if (parsed.type === "grant_revoked") {
+          setCaregiverData(null);
+        }
+      } catch {
+        // ignore
+      }
+      if (sessionProfileRef.current) {
+        void fetchRolePayload(sessionProfileRef.current);
+      }
+    });
+    source.onerror = () => {
+      setRealtimeConnected(false);
+    };
+
+    return () => {
+      source.close();
+      setRealtimeConnected(false);
+    };
+  }, [fetchRolePayload, sessionUserId]);
+
+  const mutateWithOfflineQueue = useCallback(
+    async (
+      url: string,
+      method: "POST" | "PATCH" | "PUT" | "DELETE",
+      body?: unknown
+    ): Promise<Response | null> => {
+      if (!sessionProfile) return null;
+      const isOffline =
+        typeof navigator !== "undefined" && !navigator.onLine;
+      if (isOffline) {
+        const queued: PendingWriteItem = {
+          id: `pq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          url,
+          method,
+          body,
+          createdAt: new Date().toISOString(),
+        };
+        persistPendingQueue(sessionProfile.id, [...pendingRef.current, queued]);
+        setSyncStatus("offline");
+        notify(
+          effectiveLang === "bn"
+            ? "অফলাইন — ইন্টারনেট ফিরলে সিঙ্ক হবে"
+            : "Saved offline — will sync when connected"
+        );
+        return null;
+      }
+
+      try {
+        const res = await fetch(url, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errJson.error) notify(errJson.error);
+        } else {
+          await fetchRolePayload(sessionProfile);
+        }
+        return res;
+      } catch {
+        const queued: PendingWriteItem = {
+          id: `pq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          url,
+          method,
+          body,
+          createdAt: new Date().toISOString(),
+        };
+        persistPendingQueue(sessionProfile.id, [...pendingRef.current, queued]);
+        setSyncStatus("offline");
+        notify(
+          effectiveLang === "bn"
+            ? "নেটওয়ার্ক সমস্যা — পরে সিঙ্ক হবে"
+            : "Connection interrupted — queued to sync"
+        );
+        return null;
+      }
+    },
+    [effectiveLang, fetchRolePayload, notify, persistPendingQueue, sessionProfile]
+  );
+
+  const signOutReal = useCallback(async () => {
+    const uid = sessionProfile?.id;
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // ignore
+    }
+    if (uid) {
+      try {
+        localStorage.removeItem(`${PENDING_QUEUE_PREFIX}${uid}`);
+      } catch {
+        // ignore
+      }
+    }
+    setSessionProfile(null);
+    setGuardianData(null);
+    setCaregiverData(null);
+    setLegacyCandidate(null);
+    setPendingWrites([]);
+    pendingRef.current = [];
+    setSyncStatus("idle");
+  }, [sessionProfile]);
+
+  const setLanguage = useCallback(
+    (language: Language) => {
+      setLocalLanguage(language);
+      if (sessionProfile) {
+        setSessionProfile((prev) => (prev ? { ...prev, language } : prev));
+        void fetch("/api/auth/profile", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language }),
+        }).then(() => fetchRolePayload(sessionProfile));
+      }
+    },
+    [fetchRolePayload, sessionProfile]
+  );
 
   const updateA11y = useCallback((patch: Partial<AccessibilitySettings>) => {
-    setState((prev) => ({
-      ...prev,
-      a11y: { ...prev.a11y, ...patch },
-    }));
+    setA11y((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  const completeWelcome = useCallback((userName?: string) => {
-    setState((prev) => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        hasSeenWelcome: true,
-        name: userName?.trim() || prev.profile.name,
-      },
-    }));
-  }, []);
+  const performDoseAction = useCallback(
+    async (
+      occurrenceId: string,
+      action: "take" | "skip" | "snooze" | "undo",
+      options?: { snoozeMinutes?: number; reason?: string }
+    ) => {
+      if (!sessionProfile || sessionProfile.role !== "guardian") return;
+      const idempotencyKey = `${occurrenceId}:${action}:${Math.floor(Date.now() / 4000)}`;
+      // Optimistic local state update when offline or in progress
+      setGuardianData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          doses: prev.doses.map((d) => {
+            if (d.id !== occurrenceId) return d;
+            if (action === "take") {
+              return {
+                ...d,
+                status: "taken",
+                derivedState: "confirmed",
+                confirmedAtUtc: new Date().toISOString(),
+              };
+            }
+            if (action === "skip") {
+              return { ...d, status: "skipped", derivedState: "skipped" };
+            }
+            if (action === "undo") {
+              return {
+                ...d,
+                status: "scheduled",
+                derivedState: "upcoming",
+                confirmedAtUtc: null,
+              };
+            }
+            return {
+              ...d,
+              snoozedUntilUtc: new Date(
+                Date.now() + (options?.snoozeMinutes ?? 15) * 60_000
+              ).toISOString(),
+              derivedState: "snoozed",
+            };
+          }),
+        };
+      });
 
-  const signInDemo = useCallback(
-    (name: string, email: string) => {
-      const cleanName = name.trim() || "Anita";
-      setState((prev) => ({
-        ...prev,
-        profile: {
-          ...prev.profile,
-          name: cleanName.split(/\s+/)[0],
-          fullName: cleanName,
-          email: email.trim() || prev.profile.email,
-          isSignedIn: true,
-          hasSeenWelcome: true,
-        },
-      }));
-      notify(`Welcome, ${cleanName.split(/\s+/)[0]}!`);
+      await mutateWithOfflineQueue(
+        `/api/guardian/doses/${occurrenceId}/action`,
+        "POST",
+        {
+          action,
+          snoozeMinutes: options?.snoozeMinutes,
+          reason: options?.reason,
+          idempotencyKey,
+        }
+      );
     },
-    [notify]
-  );
-
-  const signOutDemo = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      profile: { ...prev.profile, isSignedIn: false },
-    }));
-    notify("Switched to Sample Day mode.");
-  }, [notify]);
-
-  const submitDailyCheckIn = useCallback(
-    (mood: MoodLevel, note?: string) => {
-      setState((prev) => ({
-        ...prev,
-        vitals: {
-          ...prev.vitals,
-          dailyCheckInDone: true,
-          dailyMood: mood,
-          dailyNote: note?.trim() || prev.vitals.dailyNote,
-        },
-      }));
-      notify("Daily wellness check-in saved!");
-    },
-    [notify]
-  );
-
-  const incrementWater = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      vitals: {
-        ...prev.vitals,
-        waterCups: Math.min(prev.vitals.waterGoal + 4, prev.vitals.waterCups + 1),
-      },
-    }));
-    notify("Added 1 cup of water.");
-  }, [notify]);
-
-  const addSteps = useCallback(
-    (amount: number) => {
-      setState((prev) => ({
-        ...prev,
-        vitals: {
-          ...prev.vitals,
-          steps: prev.vitals.steps + amount,
-        },
-      }));
-      notify(`Great walk! Added +${amount} steps.`);
-    },
-    [notify]
+    [mutateWithOfflineQueue, sessionProfile]
   );
 
   const toggleMedicationTaken = useCallback(
     (id: string) => {
-      setState((prev) => {
-        const medications = prev.medications.map((med) =>
-          med.id === id
-            ? {
-                ...med,
-                taken: !med.taken,
-                confirmedAt: !med.taken ? new Date().toISOString() : undefined,
-              }
-            : med
-        );
-        const allTaken = medications.length > 0 && medications.every((m) => m.taken);
-        const weekChecklist = prev.weekChecklist.map((day) =>
-          day.isToday && allTaken ? { ...day, takenOnTime: true } : day
-        );
-        return { ...prev, medications, weekChecklist };
-      });
-      notify("Medication status updated.");
+      if (!guardianData) return;
+      const target = guardianData.doses.find((d) => d.id === id);
+      if (!target) return;
+      void performDoseAction(
+        id,
+        target.status === "taken" ? "undo" : "take"
+      );
     },
-    [notify]
+    [guardianData, performDoseAction]
   );
 
   const snoozeMedication = useCallback(
     (id: string, minutes = 10) => {
-      const until = new Date(Date.now() + minutes * 60 * 1000).toISOString();
-      setState((prev) => ({
-        ...prev,
-        medications: prev.medications.map((med) =>
-          med.id === id ? { ...med, snoozedUntil: until } : med
-        ),
-      }));
-      notify(`Snoozed for ${minutes} minutes (পরে খাবো).`);
+      void performDoseAction(id, "snooze", { snoozeMinutes: minutes });
     },
-    [notify]
+    [performDoseAction]
   );
 
   const saveMedVoiceClip = useCallback(
     (id: string, audioDataUrl?: string) => {
-      setState((prev) => ({
-        ...prev,
-        medications: prev.medications.map((med) =>
-          med.id === id ? { ...med, recordedAudioUrl: audioDataUrl } : med
-        ),
-      }));
-      notify(
-        audioDataUrl
-          ? "Saved family voice clip for this medication!"
-          : "Removed custom voice clip."
+      const dose = guardianData?.doses.find((d) => d.id === id);
+      const scheduleId = dose?.scheduleId || id;
+      void mutateWithOfflineQueue(
+        `/api/guardian/medications/${scheduleId}`,
+        "PATCH",
+        { recordedAudioUrl: audioDataUrl ?? null }
       );
     },
-    [notify]
+    [guardianData?.doses, mutateWithOfflineQueue]
   );
 
   const addMedication = useCallback(
@@ -382,397 +790,42 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
       instructions: string;
       reminderTime: string;
     }) => {
-      const id = `med-${Date.now()}`;
-      setState((prev) => ({
-        ...prev,
-        medications: [
-          ...prev.medications,
-          {
-            id,
-            label: input.label.trim(),
-            genericName: input.genericName?.trim() || input.label.trim(),
-            dosage: input.dosage.trim() || "1 tablet",
-            instructions: input.instructions.trim() || "With water",
-            reminderTime: input.reminderTime,
-            taken: false,
-            stripImage: "/images/med-strip-bp.jpg",
-            childVoiceScriptBn: `মা, এখন ${input.label.trim()} খাওয়ার সময় হয়েছে। অনুগ্রহ করে নিয়ম অনুযায়ী খেয়ে নাও।`,
-          },
-        ].sort((a, b) => a.reminderTime.localeCompare(b.reminderTime)),
-      }));
-      notify(`Added ${input.label.trim()} to your schedule.`);
-    },
-    [notify]
-  );
-
-  const pushFamilyAlert = useCallback(
-    (alert: Omit<FamilyAlert, "id" | "createdAt" | "acknowledged">) => {
-      const entry: FamilyAlert = {
-        ...alert,
-        id: `alert-${Date.now()}`,
-        createdAt: new Date().toISOString(),
-        acknowledged: false,
-      };
-      setState((prev) => ({
-        ...prev,
-        familyAlerts: [entry, ...prev.familyAlerts].slice(0, 20),
-      }));
-      notify(`Family Alert Sent: ${alert.title}`);
-    },
-    [notify]
-  );
-
-  const acknowledgeFamilyAlert = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      familyAlerts: prev.familyAlerts.map((a) =>
-        a.id === id ? { ...a, acknowledged: true } : a
-      ),
-    }));
-  }, []);
-
-  const updateMedicalProfile = useCallback(
-    (patch: Partial<MedicalSafetyProfile>) => {
-      setState((prev) => ({
-        ...prev,
-        medicalProfile: { ...prev.medicalProfile, ...patch },
-      }));
-      notify("Medical safety profile updated.");
-    },
-    [notify]
-  );
-
-  const addBazarItems = useCallback(
-    (items: BazarCartItem[]) => {
-      if (!items.length) return;
-      setState((prev) => ({
-        ...prev,
-        bazarCart: [...items, ...prev.bazarCart],
-      }));
-      notify(`Added ${items.length} item${items.length > 1 ? "s" : ""} to Shongi Bazar cart.`);
-    },
-    [notify]
-  );
-
-  const removeBazarItem = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      bazarCart: prev.bazarCart.filter((item) => item.id !== id),
-    }));
-  }, []);
-
-  const swapBazarItemToHealthy = useCallback(
-    (id: string) => {
-      setState((prev) => ({
-        ...prev,
-        bazarCart: prev.bazarCart.map((item) => {
-          if (item.id !== id || !item.guardWarning) return item;
-          return {
-            ...item,
-            swappedFrom: item.name,
-            name: item.guardWarning.swapLabel,
-            priceBdt: item.guardWarning.swapPriceBdt,
-            guardWarning: undefined,
-          };
-        }),
-      }));
-      notify("Swapped to doctor-friendly nutrition choice!");
-    },
-    [notify]
-  );
-
-  const clearBazarCart = useCallback(() => {
-    setState((prev) => ({ ...prev, bazarCart: [] }));
-  }, []);
-
-  const toggleMonthlyEssential = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      monthlyEssentials: prev.monthlyEssentials.map((m) =>
-        m.id === id ? { ...m, active: !m.active } : m
-      ),
-    }));
-  }, []);
-
-  const addMonthlyBundleToCart = useCallback(() => {
-    setState((prev) => {
-      const activeItems = prev.monthlyEssentials.filter((m) => m.active);
-      if (!activeItems.length) return prev;
-      const now = Date.now();
-      const existingNames = new Set(
-        prev.bazarCart.map((c) => c.name.toLowerCase())
-      );
-      const additions: BazarCartItem[] = activeItems
-        .filter((m) => !existingNames.has(m.name.toLowerCase()))
-        .map((m, idx) => ({
-          id: `mo-cart-${now}-${idx}`,
-          name: m.name,
-          quantityLabel: m.quantityLabel,
-          category: m.category,
-          priceBdt: m.priceBdt,
-        }));
-      return {
-        ...prev,
-        bazarCart: [...additions, ...prev.bazarCart],
-      };
-    });
-    notify("1-Tap Monthly Essentials added to your bazar cart!");
-  }, [notify]);
-
-  const submitFamilyBazarOrder = useCallback((): FamilyBazarOrder | null => {
-    if (!state.bazarCart.length) return null;
-    const totalBdt = state.bazarCart.reduce((s, it) => s + it.priceBdt, 0);
-    const order: FamilyBazarOrder = {
-      id: `ord-${Date.now()}`,
-      items: state.bazarCart,
-      totalBdt,
-      status: "pending_payment",
-      createdAt: new Date().toISOString(),
-      deliveryEta: "Awaiting Family Checkout",
-    };
-
-    const alertEntry: FamilyAlert = {
-      id: `alert-bazar-${Date.now()}`,
-      severity: "info",
-      kind: "bazar-checkout",
-      title: `Shared Bazar List (${state.bazarCart.length} items)`,
-      details: `${state.profile.fullName} shared a bazar list: ${state.bazarCart
-        .map((i) => `${i.quantityLabel} ${i.name}`)
-        .slice(0, 4)
-        .join(", ")}.`,
-      createdAt: new Date().toISOString(),
-      acknowledged: false,
-    };
-
-    setState((prev) => ({
-      ...prev,
-      bazarCart: [],
-      bazarOrders: [order, ...prev.bazarOrders],
-      familyAlerts: [alertEntry, ...prev.familyAlerts].slice(0, 20),
-    }));
-    notify("Bazar list shared with family.");
-    return order;
-  }, [notify, state.bazarCart, state.profile.fullName]);
-
-  const payFamilyBazarOrder = useCallback(
-    (orderId: string, paidBy: string, method: string) => {
-      setState((prev) => ({
-        ...prev,
-        bazarOrders: prev.bazarOrders.map((ord) =>
-          ord.id === orderId
-            ? {
-                ...ord,
-                status: "paid",
-                paidBy,
-                paymentMethod: method,
-                deliveryEta: "Estimated doorstep delivery: Today 5:30 PM",
-              }
-            : ord
-        ),
-      }));
-      notify(`Paid by ${paidBy}! Doorstep delivery scheduled.`);
-    },
-    [notify]
-  );
-
-  const advanceBazarOrderStatus = useCallback((orderId: string) => {
-    const flow: BazarOrderStatus[] = [
-      "pending_payment",
-      "paid",
-      "packing",
-      "out_for_delivery",
-      "delivered",
-    ];
-    const etaMap: Record<BazarOrderStatus, string> = {
-      pending_payment: "Awaiting Family Checkout",
-      paid: "Confirmed — Preparing at Shongi Partner",
-      packing: "Freshly packing groceries & medicines",
-      out_for_delivery: "Rider on the way to Dhanmondi doorstep (15 mins)",
-      delivered: "Delivered safely to doorstep ✓",
-    };
-    setState((prev) => ({
-      ...prev,
-      bazarOrders: prev.bazarOrders.map((ord) => {
-        if (ord.id !== orderId) return ord;
-        const idx = flow.indexOf(ord.status);
-        const next = flow[Math.min(flow.length - 1, idx + 1)];
-        return { ...ord, status: next, deliveryEta: etaMap[next] };
-      }),
-    }));
-  }, []);
-
-  const addSugarReading = useCallback(
-    (mmol: number, timing: SugarTiming) => {
-      const clean = Math.max(1.5, Math.min(30, Number(mmol.toFixed(1))));
-      const now = new Date();
-      const timeStr = new Intl.DateTimeFormat("en-US", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }).format(now);
-      const entry: SugarReading = {
-        id: `sug-${Date.now()}`,
-        mmol: clean,
-        timing,
-        timeLabel: `Today · ${timeStr}`,
-        recordedAt: now.toISOString(),
-      };
-
-      const isUrgent = clean < 3.9 || clean >= 13.0;
-      setState((prev) => ({
-        ...prev,
-        sugarReadings: [entry, ...prev.sugarReadings].slice(0, 30),
-        familyAlerts: isUrgent
-          ? [
-              {
-                id: `alert-sug-${Date.now()}`,
-                severity: "red" as const,
-                kind: "symptom" as const,
-                title: `Urgent Blood Sugar Alert: ${clean} mmol/L (${timing})`,
-                details: `${prev.profile.fullName} logged a ${clean < 3.9 ? "very low" : "very high"} blood sugar reading of ${clean} mmol/L. Please check in right away.`,
-                createdAt: now.toISOString(),
-                acknowledged: false,
-              },
-              ...prev.familyAlerts,
-            ].slice(0, 20)
-          : prev.familyAlerts,
-      }));
+      void mutateWithOfflineQueue("/api/guardian/medications", "POST", input);
       notify(
-        isUrgent
-          ? `Saved ${clean} mmol/L — Family Alert sent!`
-          : `Sugar reading ${clean} mmol/L saved.`
+        effectiveLang === "bn"
+          ? `${input.label} যোগ করা হয়েছে।`
+          : `Added ${input.label} to your schedule.`
       );
     },
-    [notify]
+    [effectiveLang, mutateWithOfflineQueue, notify]
   );
-
-  const deleteSugarReading = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      sugarReadings: prev.sugarReadings.filter((r) => r.id !== id),
-    }));
-  }, []);
 
   const deleteMedication = useCallback(
     (id: string) => {
-      setState((prev) => ({
-        ...prev,
-        medications: prev.medications.filter((m) => m.id !== id),
-      }));
-      notify("Medication removed.");
+      const dose = guardianData?.doses.find((d) => d.id === id);
+      const scheduleId = dose?.scheduleId || id;
+      void mutateWithOfflineQueue(
+        `/api/guardian/medications/${scheduleId}`,
+        "DELETE"
+      );
     },
-    [notify]
+    [guardianData?.doses, mutateWithOfflineQueue]
   );
 
-  const toggleAdherenceDay = useCallback((date: string) => {
-    setState((prev) => ({
-      ...prev,
-      weekChecklist: prev.weekChecklist.map((day) =>
-        day.date === date && !day.isFuture
-          ? { ...day, takenOnTime: !day.takenOnTime }
-          : day
-      ),
-    }));
-  }, []);
-
-  const addContact = useCallback(
-    (input: Omit<FamilyContact, "id" | "initials" | "avatarColor">) => {
-      const cleanName = input.name.trim();
-      const initials = cleanName
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((p) => p[0]?.toUpperCase() ?? "")
-        .join("");
-      setState((prev) => ({
-        ...prev,
-        contacts: [
-          ...prev.contacts,
-          {
-            ...input,
-            id: `contact-${Date.now()}`,
-            name: cleanName,
-            initials: initials || "FR",
-            avatarColor:
-              AVATAR_PALETTE[prev.contacts.length % AVATAR_PALETTE.length],
-          },
-        ],
-      }));
-      notify(`${cleanName} added to Family & Friends.`);
+  const logMeal = useCallback(
+    async (input: {
+      mealSlot: MealSlot;
+      adequacy: MealAdequacy;
+      foodNote?: string;
+    }) => {
+      await mutateWithOfflineQueue("/api/guardian/meals", "POST", input);
+      notify(
+        effectiveLang === "bn"
+          ? "খাবারের তথ্য সংরক্ষিত হয়েছে।"
+          : "Meal check-in saved."
+      );
     },
-    [notify]
-  );
-
-  const addCall = useCallback(
-    (input: Omit<ScheduledCall, "id">) => {
-      setState((prev) => ({
-        ...prev,
-        calls: [
-          ...prev.calls,
-          { ...input, id: `call-${Date.now()}` },
-        ].sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt)),
-      }));
-      notify(`Scheduled with ${input.contactName}.`);
-    },
-    [notify]
-  );
-
-  const deleteCall = useCallback(
-    (id: string) => {
-      setState((prev) => ({
-        ...prev,
-        calls: prev.calls.filter((c) => c.id !== id),
-      }));
-      notify("Schedule item cancelled.");
-    },
-    [notify]
-  );
-
-  const sendFamilyReply = useCallback((messageId: string, text: string) => {
-    const clean = text.trim();
-    if (!clean) return;
-    setState((prev) => ({
-      ...prev,
-      messages: prev.messages.map((msg) =>
-        msg.id === messageId
-          ? {
-              ...msg,
-              unread: false,
-              preview: `You: ${clean}`,
-              timeLabel: "Just now",
-              thread: [
-                ...msg.thread,
-                {
-                  id: `reply-${Date.now()}`,
-                  from: "me",
-                  text: clean,
-                  time: "Just now",
-                },
-              ],
-            }
-          : msg
-      ),
-    }));
-  }, []);
-
-  const markMessageRead = useCallback((messageId: string) => {
-    setState((prev) => ({
-      ...prev,
-      messages: prev.messages.map((msg) =>
-        msg.id === messageId ? { ...msg, unread: false } : msg
-      ),
-    }));
-  }, []);
-
-  const toggleCommunityJoin = useCallback(
-    (id: string) => {
-      setState((prev) => ({
-        ...prev,
-        community: prev.community.map((item) =>
-          item.id === id ? { ...item, joined: !item.joined } : item
-        ),
-      }));
-      notify("Community membership updated.");
-    },
-    [notify]
+    [effectiveLang, mutateWithOfflineQueue, notify]
   );
 
   const addFoodEntry = useCallback(
@@ -781,65 +834,210 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
         timeLabel?: string;
       }
     ) => {
-      const now = new Date();
-      const timeLabel =
-        input.timeLabel ||
-        new Intl.DateTimeFormat("en-US", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }).format(now);
-      setState((prev) => ({
-        ...prev,
-        foodDiary: [
-          {
-            ...input,
-            id: `food-${Date.now()}`,
-            timeLabel,
-            loggedAt: now.toISOString(),
-          },
-          ...prev.foodDiary,
-        ],
-      }));
-      notify(`Logged ${input.food} (${input.calories} kcal).`);
+      const mealSlot = input.meal.toLowerCase() as MealSlot;
+      void logMeal({
+        mealSlot:
+          mealSlot === "breakfast" ||
+          mealSlot === "lunch" ||
+          mealSlot === "dinner" ||
+          mealSlot === "snack"
+            ? mealSlot
+            : "lunch",
+        adequacy: "full",
+        foodNote: `${input.food}${input.portion ? ` (${input.portion})` : ""}`,
+      });
     },
-    [notify]
+    [logMeal]
   );
 
   const updateFoodEntry = useCallback(
     (id: string, patch: Partial<Omit<FoodDiaryEntry, "id">>) => {
-      setState((prev) => ({
-        ...prev,
-        foodDiary: prev.foodDiary.map((item) =>
-          item.id === id ? { ...item, ...patch } : item
-        ),
-      }));
-      notify("Meal updated.");
+      void mutateWithOfflineQueue(`/api/guardian/meals/${id}`, "PATCH", {
+        foodNote: patch.food,
+      });
     },
-    [notify]
+    [mutateWithOfflineQueue]
   );
 
   const deleteFoodEntry = useCallback(
     (id: string) => {
-      setState((prev) => ({
-        ...prev,
-        foodDiary: prev.foodDiary.filter((item) => item.id !== id),
-      }));
-      notify("Meal removed from today's log.");
+      void mutateWithOfflineQueue(`/api/guardian/meals/${id}`, "DELETE");
     },
-    [notify]
+    [mutateWithOfflineQueue]
   );
 
-  const toggleFavoriteRecipe = useCallback((recipeId: string) => {
-    setState((prev) => {
-      const exists = prev.favoriteRecipeIds.includes(recipeId);
-      return {
-        ...prev,
-        favoriteRecipeIds: exists
-          ? prev.favoriteRecipeIds.filter((id) => id !== recipeId)
-          : [...prev.favoriteRecipeIds, recipeId],
-      };
-    });
-  }, []);
+  const sendGameEvent = useCallback(
+    async (input: {
+      sessionId?: string;
+      gameKind: string;
+      gameTitle: string;
+      action: "start" | "heartbeat" | "pause" | "complete" | "abandon";
+      activeSecondsDelta?: number;
+    }): Promise<string | null> => {
+      if (!sessionProfile || sessionProfile.role !== "guardian") return null;
+      try {
+        const res = await fetch("/api/guardian/games", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input),
+          keepalive: input.action === "pause" || input.action === "abandon",
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { session?: { id: string } };
+        return data.session?.id ?? null;
+      } catch {
+        return null;
+      }
+    },
+    [sessionProfile]
+  );
+
+  const submitDailyCheckIn = useCallback(
+    (mood: MoodLevel, note?: string) => {
+      void mutateWithOfflineQueue("/api/guardian/check-ins", "POST", {
+        kind: "mood",
+        mood,
+        note: note ?? "",
+      });
+      notify(
+        effectiveLang === "bn"
+          ? "দৈনিক খোঁজ সংরক্ষিত হয়েছে।"
+          : "Daily check-in saved."
+      );
+    },
+    [effectiveLang, mutateWithOfflineQueue, notify]
+  );
+
+  const sendQuickImOkay = useCallback(
+    async (note?: string) => {
+      await mutateWithOfflineQueue("/api/guardian/check-ins", "POST", {
+        kind: "im_okay",
+        mood: "good",
+        note: note ?? "",
+      });
+      notify(
+        effectiveLang === "bn"
+          ? "পরিবারকে জানানো হয়েছে: আমি ভালো আছি।"
+          : "Shared with family: I'm okay."
+      );
+    },
+    [effectiveLang, mutateWithOfflineQueue, notify]
+  );
+
+  const triggerSos = useCallback(
+    async (options?: { isTest?: boolean }): Promise<SosIncident | null> => {
+      if (!sessionProfile || sessionProfile.role !== "guardian") return null;
+      const res = await fetch("/api/sos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          idempotencyKey: `sos-${sessionProfile.id}-${Math.floor(Date.now() / 5000)}-${options?.isTest ? "t" : "l"}`,
+          isTest: Boolean(options?.isTest),
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || "Could not create SOS incident.");
+      }
+      const data = (await res.json()) as { incident: SosIncident };
+      await fetchRolePayload(sessionProfile);
+      return data.incident;
+    },
+    [fetchRolePayload, sessionProfile]
+  );
+
+  const cancelSos = useCallback(
+    async (incidentId: string) => {
+      await mutateWithOfflineQueue(`/api/sos/${incidentId}/cancel`, "POST", {});
+    },
+    [mutateWithOfflineQueue]
+  );
+
+  const resolveSos = useCallback(
+    async (incidentId: string) => {
+      await mutateWithOfflineQueue(`/api/sos/${incidentId}/resolve`, "POST", {});
+    },
+    [mutateWithOfflineQueue]
+  );
+
+  const acknowledgeSos = useCallback(
+    async (incidentId: string) => {
+      await mutateWithOfflineQueue(`/api/sos/${incidentId}/acknowledge`, "POST", {
+        status: "responding",
+      });
+    },
+    [mutateWithOfflineQueue]
+  );
+
+  const pushFamilyAlert = useCallback(
+    (alert: Omit<FamilyAlert, "id" | "createdAt" | "acknowledged">) => {
+      if (alert.kind === "sos") {
+        void triggerSos();
+      } else {
+        void mutateWithOfflineQueue("/api/guardian/check-ins", "POST", {
+          kind: "symptom",
+          symptomCode: alert.kind,
+          note: `${alert.title}: ${alert.details}`,
+          isUrgent: alert.severity === "red",
+        });
+      }
+    },
+    [mutateWithOfflineQueue, triggerSos]
+  );
+
+  const updateMedicalProfile = useCallback(
+    (patch: Partial<MedicalSafetyProfile>) => {
+      void mutateWithOfflineQueue("/api/guardian/medical-profile", "PATCH", patch);
+      notify("Medical safety profile updated.");
+    },
+    [mutateWithOfflineQueue, notify]
+  );
+
+  const saveEmergencyContact = useCallback(
+    (contact: EmergencyContact) => {
+      void mutateWithOfflineQueue("/api/guardian/emergency-contacts", "POST", {
+        ...contact,
+        isPrimary: true,
+      });
+      notify("Trusted emergency contact saved.");
+    },
+    [mutateWithOfflineQueue, notify]
+  );
+
+  const addSugarReading = useCallback(
+    (mmol: number, timing: SugarTiming) => {
+      void mutateWithOfflineQueue("/api/guardian/sugar", "POST", { mmol, timing });
+      notify(`Saved ${mmol.toFixed(1)} mmol/L.`);
+    },
+    [mutateWithOfflineQueue, notify]
+  );
+
+  const deleteSugarReading = useCallback(
+    (id: string) => {
+      void mutateWithOfflineQueue(`/api/guardian/sugar?id=${encodeURIComponent(id)}`, "DELETE");
+    },
+    [mutateWithOfflineQueue]
+  );
+
+  const addCall = useCallback(
+    (input: Omit<ScheduledCall, "id">) => {
+      void mutateWithOfflineQueue("/api/guardian/calls", "POST", {
+        contactName: input.contactName,
+        relationship: input.relationship,
+        callType: input.callType,
+        locationOrNote: input.locationOrNote,
+        scheduledAtUtc: input.scheduledAt,
+      });
+    },
+    [mutateWithOfflineQueue]
+  );
+
+  const deleteCall = useCallback(
+    (id: string) => {
+      void mutateWithOfflineQueue(`/api/guardian/calls?id=${encodeURIComponent(id)}`, "DELETE");
+    },
+    [mutateWithOfflineQueue]
+  );
 
   const sendCompanionMessage = useCallback(
     async (
@@ -855,19 +1053,15 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
 
       const userMsgId = `u-${Date.now()}`;
       const now = new Date().toISOString();
-      const historySnapshot = state.companionMessages.slice(-8).map((m) => ({
+      const historySnapshot = companionMessages.slice(-8).map((m) => ({
         role: m.role,
         content: m.content,
       }));
 
-      setState((prev) => ({
+      setCompanionMessages((prev) => [
         ...prev,
-        companionMessages: [
-          ...prev.companionMessages,
-          { id: userMsgId, role: "user", content: clean, createdAt: now },
-        ],
-      }));
-
+        { id: userMsgId, role: "user", content: clean, createdAt: now },
+      ]);
       setCompanionLoading(true);
       try {
         const res = await fetch("/api/companion", {
@@ -877,17 +1071,14 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
             message: clean,
             history: historySnapshot,
             voiceLanguage,
-            userName: state.profile.name,
+            userName: sessionProfile?.displayName || "Friend",
           }),
         });
-
         const data = (await res.json()) as {
           reply?: string;
           source?: "gemini" | "fallback";
           notice?: string;
-          error?: string;
         };
-
         const replyText =
           data.reply?.trim() ||
           generateCompanionReply(
@@ -895,23 +1086,17 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
             voiceLanguage === "bn-BD" ? "bn" : "en"
           );
         const source = data.source ?? "fallback";
-
         setCompanionSource(source);
         setCompanionNotice(data.notice ?? null);
-
-        setState((prev) => ({
+        setCompanionMessages((prev) => [
           ...prev,
-          companionMessages: [
-            ...prev.companionMessages,
-            {
-              id: `a-${Date.now()}`,
-              role: "assistant",
-              content: replyText,
-              createdAt: new Date().toISOString(),
-            },
-          ],
-        }));
-
+          {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            content: replyText,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
         return { reply: replyText, source, notice: data.notice };
       } catch {
         const fallback = generateCompanionReply(
@@ -919,167 +1104,366 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
           voiceLanguage === "bn-BD" ? "bn" : "en"
         );
         setCompanionSource("fallback");
-        setCompanionNotice(
-          "Could not reach the server; using warm offline companion reply."
-        );
-        setState((prev) => ({
+        setCompanionMessages((prev) => [
           ...prev,
-          companionMessages: [
-            ...prev.companionMessages,
-            {
-              id: `a-${Date.now()}`,
-              role: "assistant",
-              content: fallback,
-              createdAt: new Date().toISOString(),
-            },
-          ],
-        }));
+          {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            content: fallback,
+            createdAt: new Date().toISOString(),
+          },
+        ]);
         return { reply: fallback, source: "fallback" };
       } finally {
         setCompanionLoading(false);
       }
     },
-    [state.companionMessages, state.profile.name]
+    [companionMessages, sessionProfile]
   );
 
   const clearCompanionChat = useCallback(() => {
     setCompanionNotice(null);
-    setState((prev) => ({
-      ...prev,
-      companionMessages: [
-        {
-          id: `comp-reset-${Date.now()}`,
-          role: "assistant",
-          content:
-            "নমস্কার! আমি সঙ্গী, আপনার আন্তরিক বন্ধু। আজ আপনার দিন কেমন কাটছে?",
-          createdAt: new Date().toISOString(),
-        },
-      ],
-    }));
+    setCompanionMessages([
+      {
+        id: `comp-reset-${Date.now()}`,
+        role: "assistant",
+        content:
+          effectiveLang === "bn"
+            ? "নমস্কার! আমি সঙ্গী। আজ আপনার দিন কেমন কাটছে?"
+            : "Hello! I am Shongi. How is your day going?",
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+  }, [effectiveLang]);
+
+  const importLegacyCandidate = useCallback(async () => {
+    if (!legacyCandidate || !sessionProfile) return;
+    await fetch("/api/guardian/import-legacy", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(legacyCandidate),
+    });
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+    setLegacyCandidate(null);
+    await fetchRolePayload(sessionProfile);
+    notify("Imported your saved local items.");
+  }, [fetchRolePayload, legacyCandidate, notify, sessionProfile]);
+
+  const dismissLegacyCandidate = useCallback(() => {
+    setLegacyCandidate(null);
   }, []);
 
-  const saveEmergencyContact = useCallback(
-    (contact: EmergencyContact) => {
-      setState((prev) => ({ ...prev, emergencyContact: contact }));
-      notify("Trusted emergency contact saved.");
-    },
-    [notify]
-  );
-
-  const resetDemoData = useCallback(() => {
-    const fresh = createInitialState();
-    fresh.profile.hasSeenWelcome = true;
-    setState(fresh);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // ignore
+  // Derive legacy ShongiStoreState adapter purely from server data when signed in (never mock data!)
+  const adaptedState = useMemo<ShongiStoreState>(() => {
+    if (!sessionProfile) {
+      const base = emptyGuardianState({
+        id: "anonymous",
+        role: "guardian",
+        relationshipLabel: "",
+        displayName: "Friend",
+        fullName: "Friend",
+        email: "",
+        emailVerified: false,
+        phone: "",
+        phoneVerified: false,
+        language: localLanguage,
+        timezone: "Asia/Dhaka",
+        onboardingCompleted: false,
+        avatarColor: "#FFF1E6",
+        createdAt: "",
+      });
+      base.profile.isSignedIn = false;
+      base.a11y = a11y;
+      base.companionMessages = companionMessages;
+      base.favoriteRecipeIds = favoriteRecipeIds;
+      return base;
     }
-    notify("Sample data reset.");
-  }, [notify]);
+
+    const base = emptyGuardianState(sessionProfile);
+    base.a11y = a11y;
+    base.companionMessages = companionMessages;
+    base.favoriteRecipeIds = favoriteRecipeIds;
+
+    if (guardianData) {
+      const scheduleMap = new Map(
+        guardianData.schedules.map((s) => [s.id, s])
+      );
+      base.medications = guardianData.doses.map((d) => {
+        const sched = d.scheduleId ? scheduleMap.get(d.scheduleId) : undefined;
+        return {
+          id: d.id,
+          label: d.labelSnapshot,
+          genericName: d.genericNameSnapshot,
+          dosage: d.dosageSnapshot,
+          instructions: d.instructionsSnapshot,
+          reminderTime: d.scheduledTime,
+          taken: d.status === "taken",
+          confirmedAt: d.confirmedAtUtc ?? undefined,
+          snoozedUntil: d.snoozedUntilUtc ?? undefined,
+          stripImage: d.stripImageSnapshot || "/images/med-strip-bp.jpg",
+          childVoiceScriptBn: sched?.childVoiceScriptBn,
+          recordedAudioUrl: sched?.recordedAudioUrl ?? undefined,
+        };
+      });
+
+      base.foodDiary = guardianData.meals.map((m) => ({
+        id: m.id,
+        meal: (m.mealSlot.charAt(0).toUpperCase() + m.mealSlot.slice(1)) as FoodDiaryEntry["meal"],
+        food: m.foodNote || `${m.adequacy} meal`,
+        portion: m.adequacy,
+        calories: 0,
+        protein: 0,
+        carbs: 0,
+        fat: 0,
+        timeLabel: new Intl.DateTimeFormat("en-US", {
+          hour: "numeric",
+          minute: "2-digit",
+          timeZone: sessionProfile.timezone,
+        }).format(new Date(m.loggedAtUtc)),
+        image: m.photoUrl ?? undefined,
+        loggedAt: m.loggedAtUtc,
+      }));
+
+      base.vitals = {
+        steps: localVitals.steps,
+        stepsGoal: 6000,
+        heartRate: guardianData.latestHeartRate?.bpm ?? 0,
+        sleepHours: 0,
+        sleepMinutes: 0,
+        waterCups: localVitals.waterCups,
+        waterGoal: 8,
+        dailyCheckInDone: guardianData.checkIns.length > 0,
+        dailyMood: (guardianData.checkIns[0]?.mood as MoodLevel | undefined) ?? undefined,
+        dailyNote: guardianData.checkIns[0]?.note,
+      };
+
+      base.emergencyContact = guardianData.emergencyContacts[0]
+        ? {
+            name: guardianData.emergencyContacts[0].name,
+            relationship: guardianData.emergencyContacts[0].relationship,
+            phone: guardianData.emergencyContacts[0].phone,
+          }
+        : { name: "", relationship: "", phone: "" };
+
+      base.medicalProfile = guardianData.medicalProfile;
+      base.sugarReadings = guardianData.sugarReadings.map((s) => ({
+        id: s.id,
+        mmol: s.mmol,
+        timing: s.timing,
+        timeLabel: new Intl.DateTimeFormat("en-US", {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+          timeZone: sessionProfile.timezone,
+        }).format(new Date(s.recordedAtUtc)),
+        recordedAt: s.recordedAtUtc,
+      }));
+
+      base.calls = guardianData.scheduledCalls.map((c) => ({
+        id: c.id,
+        contactName: c.contactName,
+        relationship: c.relationship,
+        callType: c.callType,
+        locationOrNote: c.locationOrNote,
+        scheduledAt: c.scheduledAtUtc,
+      }));
+
+      base.contacts = guardianData.grants
+        .filter((g) => g.status === "approved")
+        .map((g) => ({
+          id: g.caregiverId,
+          name: g.caregiverName || "Family",
+          relationship: g.caregiverRelationship || "Caregiver",
+          phone: "",
+          avatarColor: "#FFF1E6",
+          initials: (g.caregiverName || "FM").slice(0, 2).toUpperCase(),
+          isTrustedEmergency: g.shareEmergency,
+        }));
+
+      base.bazarCart = guardianData.bazarItems.map((b) => ({
+        id: b.id,
+        name: b.name,
+        quantityLabel: b.quantityLabel,
+        category: b.category as BazarCartItem["category"],
+        priceBdt: 0,
+        guardWarning: (b.guardWarning ?? undefined) as unknown as BazarCartItem["guardWarning"],
+      }));
+    }
+
+    return base;
+  }, [
+    a11y,
+    companionMessages,
+    favoriteRecipeIds,
+    guardianData,
+    localLanguage,
+    localVitals.steps,
+    localVitals.waterCups,
+    sessionProfile,
+  ]);
+
+  const saveBazarToServer = useCallback(
+    (nextItems: BazarCartItem[]) => {
+      void mutateWithOfflineQueue("/api/guardian/bazar", "PUT", {
+        items: nextItems.map((i) => ({
+          id: i.id,
+          name: i.name,
+          quantityLabel: i.quantityLabel,
+          category: i.category,
+          guardWarning: i.guardWarning ?? null,
+        })),
+      });
+    },
+    [mutateWithOfflineQueue]
+  );
 
   const value = useMemo<ShongiContextValue>(
     () => ({
-      state,
+      authLoading,
+      sessionProfile,
+      guardianData,
+      caregiverData,
+      syncStatus,
+      lastSyncedAt,
+      pendingWrites,
+      realtimeConnected: Boolean(sessionProfile) && realtimeConnected,
+      legacyCandidate,
+      dismissLegacyCandidate,
+      importLegacyCandidate,
+      refreshSessionAndData,
+      signOutReal,
+      state: adaptedState,
       hydrated,
       toast,
       notify,
       setLanguage,
       updateA11y,
-      completeWelcome,
-      signInDemo,
-      signOutDemo,
+      completeWelcome: () => {},
+      signInDemo: () => {},
+      signOutDemo: () => {
+        void signOutReal();
+      },
       submitDailyCheckIn,
-      incrementWater,
-      addSteps,
+      sendQuickImOkay,
+      incrementWater: () =>
+        setLocalVitals((v) => ({ ...v, waterCups: Math.min(12, v.waterCups + 1) })),
+      addSteps: (amount: number) =>
+        setLocalVitals((v) => ({ ...v, steps: v.steps + amount })),
       toggleMedicationTaken,
+      performDoseAction,
       snoozeMedication,
       saveMedVoiceClip,
       addMedication,
       deleteMedication,
-      toggleAdherenceDay,
-      pushFamilyAlert,
-      acknowledgeFamilyAlert,
-      updateMedicalProfile,
-      addBazarItems,
-      removeBazarItem,
-      swapBazarItemToHealthy,
-      clearBazarCart,
-      toggleMonthlyEssential,
-      addMonthlyBundleToCart,
-      submitFamilyBazarOrder,
-      payFamilyBazarOrder,
-      advanceBazarOrderStatus,
-      addSugarReading,
-      deleteSugarReading,
-      addContact,
-      addCall,
-      deleteCall,
-      sendFamilyReply,
-      markMessageRead,
-      toggleCommunityJoin,
+      toggleAdherenceDay: () => {},
+      logMeal,
       addFoodEntry,
       updateFoodEntry,
       deleteFoodEntry,
-      toggleFavoriteRecipe,
+      toggleFavoriteRecipe: (recipeId: string) =>
+        setFavoriteRecipeIds((prev) =>
+          prev.includes(recipeId)
+            ? prev.filter((id) => id !== recipeId)
+            : [...prev, recipeId]
+        ),
+      sendGameEvent,
+      triggerSos,
+      cancelSos,
+      resolveSos,
+      acknowledgeSos,
+      pushFamilyAlert,
+      acknowledgeFamilyAlert: () => {},
+      updateMedicalProfile,
+      addBazarItems: (items: BazarCartItem[]) =>
+        saveBazarToServer([...items, ...adaptedState.bazarCart]),
+      removeBazarItem: (id: string) =>
+        saveBazarToServer(adaptedState.bazarCart.filter((i) => i.id !== id)),
+      swapBazarItemToHealthy: (id: string) =>
+        saveBazarToServer(
+          adaptedState.bazarCart.map((item) =>
+            item.id === id && item.guardWarning
+              ? {
+                  ...item,
+                  swappedFrom: item.name,
+                  name: item.guardWarning.swapLabel,
+                  guardWarning: undefined,
+                }
+              : item
+          )
+        ),
+      clearBazarCart: () => saveBazarToServer([]),
+      toggleMonthlyEssential: () => {},
+      addMonthlyBundleToCart: () => {},
+      submitFamilyBazarOrder: () => null,
+      payFamilyBazarOrder: () => {},
+      advanceBazarOrderStatus: () => {},
+      addSugarReading,
+      deleteSugarReading,
+      addContact: (input) => saveEmergencyContact(input),
+      addCall,
+      deleteCall,
+      sendFamilyReply: () => {},
+      markMessageRead: () => {},
+      toggleCommunityJoin: () => {},
       sendCompanionMessage,
       companionLoading,
       companionNotice,
       companionSource,
       clearCompanionChat,
       saveEmergencyContact,
-      resetDemoData,
+      resetDemoData: () => {},
     }),
     [
-      state,
-      hydrated,
-      toast,
-      notify,
-      setLanguage,
-      updateA11y,
-      completeWelcome,
-      signInDemo,
-      signOutDemo,
-      submitDailyCheckIn,
-      incrementWater,
-      addSteps,
-      toggleMedicationTaken,
-      snoozeMedication,
-      saveMedVoiceClip,
-      addMedication,
-      deleteMedication,
-      toggleAdherenceDay,
-      pushFamilyAlert,
-      acknowledgeFamilyAlert,
-      updateMedicalProfile,
-      addBazarItems,
-      removeBazarItem,
-      swapBazarItemToHealthy,
-      clearBazarCart,
-      toggleMonthlyEssential,
-      addMonthlyBundleToCart,
-      submitFamilyBazarOrder,
-      payFamilyBazarOrder,
-      advanceBazarOrderStatus,
-      addSugarReading,
-      deleteSugarReading,
-      addContact,
+      acknowledgeSos,
+      adaptedState,
       addCall,
-      deleteCall,
-      sendFamilyReply,
-      markMessageRead,
-      toggleCommunityJoin,
       addFoodEntry,
-      updateFoodEntry,
-      deleteFoodEntry,
-      toggleFavoriteRecipe,
-      sendCompanionMessage,
+      addMedication,
+      addSugarReading,
+      authLoading,
+      cancelSos,
+      caregiverData,
+      clearCompanionChat,
       companionLoading,
       companionNotice,
       companionSource,
-      clearCompanionChat,
+      deleteCall,
+      deleteFoodEntry,
+      deleteMedication,
+      deleteSugarReading,
+      dismissLegacyCandidate,
+      guardianData,
+      hydrated,
+      importLegacyCandidate,
+      lastSyncedAt,
+      legacyCandidate,
+      logMeal,
+      notify,
+      pendingWrites,
+      performDoseAction,
+      pushFamilyAlert,
+      realtimeConnected,
+      refreshSessionAndData,
+      resolveSos,
+      saveBazarToServer,
       saveEmergencyContact,
-      resetDemoData,
+      saveMedVoiceClip,
+      sendCompanionMessage,
+      sendGameEvent,
+      sendQuickImOkay,
+      sessionProfile,
+      setLanguage,
+      signOutReal,
+      snoozeMedication,
+      submitDailyCheckIn,
+      syncStatus,
+      toast,
+      toggleMedicationTaken,
+      triggerSos,
+      updateA11y,
+      updateFoodEntry,
+      updateMedicalProfile,
     ]
   );
 

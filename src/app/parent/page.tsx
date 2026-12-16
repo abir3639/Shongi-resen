@@ -1,5 +1,5 @@
-import { ParentModeView } from "@/features/parent/ParentModeView";
+import { GuardianTodayView } from "@/features/parent/GuardianTodayView";
 
 export default function ParentPage() {
-  return <ParentModeView />;
+  return <GuardianTodayView />;
 }

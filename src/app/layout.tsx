@@ -1,18 +1,17 @@
 import type { Metadata, Viewport } from "next";
 import {
-  Fraunces,
+  Manrope,
   Plus_Jakarta_Sans,
   Noto_Sans_Bengali,
 } from "next/font/google";
 import "./globals.css";
-import { LaunchSplash } from "@/components/layout/LaunchSplash";
 import { PwaProvider } from "@/components/pwa/PwaProvider";
 import { ShongiProvider } from "@/lib/store";
 
-const fraunces = Fraunces({
+const manrope = Manrope({
   subsets: ["latin"],
-  variable: "--font-fraunces",
-  weight: ["500", "600", "700"],
+  variable: "--font-manrope",
+  weight: ["300", "400", "500", "600", "700", "800"],
   display: "swap",
 });
 
@@ -32,11 +31,11 @@ const bengali = Noto_Sans_Bengali({
 
 export const metadata: Metadata = {
   title: {
-    default: "Shongi — Care that connects. Support that empowers.",
+    default: "Shongi — Family Care & Daily Companion",
     template: "%s · Shongi",
   },
   description:
-    "A warm, accessible senior care Progressive Web App for daily wellness, medication reminders, family connection, and AI companionship.",
+    "Warm, trustworthy daily care for parents and peace of mind for families across distances.",
   applicationName: "Shongi",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
@@ -54,7 +53,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#F4FAFE",
+  themeColor: "#FFFFFF",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -68,15 +67,12 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${fraunces.variable} ${jakarta.variable} ${bengali.variable}`}
+      className={`${manrope.variable} ${jakarta.variable} ${bengali.variable}`}
       suppressHydrationWarning
     >
       <body className="antialiased">
         <PwaProvider>
-          <ShongiProvider>
-            <LaunchSplash />
-            {children}
-          </ShongiProvider>
+          <ShongiProvider>{children}</ShongiProvider>
         </PwaProvider>
       </body>
     </html>

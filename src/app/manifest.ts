@@ -2,15 +2,15 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Shongi — Caring Senior Companion",
+    name: "Shongi — Family Care Companion",
     short_name: "Shongi",
     description:
-      "Care that connects. Support that empowers. A warm, accessible daily health, medication, and family companion for older adults.",
+      "Warm daily support for parents and calm, real-time family coordination for caregivers.",
     start_url: "/",
     display: "standalone",
     orientation: "portrait-primary",
-    background_color: "#F4FAFE",
-    theme_color: "#4A9AEF",
+    background_color: "#FFFFFF",
+    theme_color: "#FF5900",
     categories: ["health", "lifestyle", "medical"],
     icons: [
       {
@@ -39,24 +39,24 @@ export default function manifest(): MetadataRoute.Manifest {
     ],
     shortcuts: [
       {
-        name: "Health & Medications",
-        short_name: "Health",
-        description: "Check today's medications and wellness score",
-        url: "/health",
+        name: "Guardian Today",
+        short_name: "Today",
+        description: "Check today's medicine and daily check-in",
+        url: "/parent",
         icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }],
       },
       {
-        name: "Connect with Family",
-        short_name: "Connect",
-        description: "View upcoming family calls and messages",
-        url: "/connect",
+        name: "Medicines",
+        short_name: "Medicines",
+        description: "Review daily medicines and voice reminders",
+        url: "/parent/medicines",
         icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }],
       },
       {
-        name: "Talk with Shongi",
-        short_name: "Companion",
-        description: "Chat with your friendly AI companion",
-        url: "/services?tab=companion",
+        name: "Caregiver Overview",
+        short_name: "Caregiver",
+        description: "See family updates and active alerts",
+        url: "/caregiver",
         icons: [{ src: "/icons/icon-192.png", sizes: "192x192" }],
       },
     ],

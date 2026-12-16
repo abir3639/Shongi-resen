@@ -84,8 +84,7 @@ export function NutritionHub({
 }: NutritionHubProps) {
   const {
     state,
-    hydrated,
-    addFoodEntry,
+    logMeal,
     updateFoodEntry,
     deleteFoodEntry,
     toggleFavoriteRecipe,
@@ -102,12 +101,22 @@ export function NutritionHub({
 
   const [activeTab, setActiveTab] = useState<FoodTab>(safeInitialTab);
   const [dietSubTab, setDietSubTab] = useState<"recipes" | "plan">("recipes");
-  const dateLabel = hydrated
-    ? new Intl.DateTimeFormat(isBn ? "bn-BD" : "en-GB", {
-        day: "numeric",
-        month: "short",
-      }).format(new Date())
-    : "Today";
+  const [nowMs, setNowMs] = useState(0);
+
+  useEffect(() => {
+    const id = setTimeout(() => setNowMs(Date.now()), 0);
+    return () => clearTimeout(id);
+  }, []);
+
+  const dateLabel =
+    nowMs > 0
+      ? new Intl.DateTimeFormat(isBn ? "bn-BD" : "en-GB", {
+          day: "numeric",
+          month: "short",
+        }).format(new Date(nowMs))
+      : isBn
+        ? "আজ"
+        : "Today";
 
   // Diet & Recipes filters
   const [search, setSearch] = useState("");
@@ -131,9 +140,9 @@ export function NutritionHub({
 
   // Add / Edit Food form (Zero calories / zero macros)
   const [mealType, setMealType] = useState<FoodDiaryEntry["meal"]>("Lunch");
+  const [mealAdequacy, setMealAdequacy] = useState<"full" | "light" | "skipped" | "unsure">("full");
   const [foodName, setFoodName] = useState("");
   const [portion, setPortion] = useState("1 bowl");
-  const [mealImage, setMealImage] = useState("/images/meal-veggie-bowl.jpg");
 
   // Blood sugar modal stepper state
   const [sugarVal, setSugarVal] = useState(6.5);
@@ -185,18 +194,18 @@ export function NutritionHub({
   function addSimpleMeal(
     meal: FoodDiaryEntry["meal"],
     food: string,
-    mealPortion: string,
-    image: string
+    mealPortion: string
   ) {
-    addFoodEntry({
-      meal,
-      food,
-      portion: mealPortion,
-      calories: 0,
-      protein: 0,
-      carbs: 0,
-      fat: 0,
-      image,
+    const slotMap = {
+      Breakfast: "breakfast",
+      Lunch: "lunch",
+      Dinner: "dinner",
+      Snack: "snack",
+    } as const;
+    void logMeal({
+      mealSlot: slotMap[meal],
+      adequacy: "full",
+      foodNote: `${food}${mealPortion ? ` (${mealPortion})` : ""}`,
     });
     notify(isBn ? `${food} যোগ হয়েছে।` : `Added ${food} to today's meals.`);
   }
@@ -204,9 +213,9 @@ export function NutritionHub({
   function openAddMeal() {
     setEditingMeal(null);
     setMealType("Lunch");
+    setMealAdequacy("full");
     setFoodName("");
     setPortion(isBn ? "১ বাটি" : "1 bowl");
-    setMealImage("/images/meal-veggie-bowl.jpg");
     setMealModalOpen(true);
   }
 
@@ -215,7 +224,6 @@ export function NutritionHub({
     setMealType(entry.meal);
     setFoodName(entry.food);
     setPortion(entry.portion);
-    setMealImage(entry.image || "/images/meal-veggie-bowl.jpg");
     setMealModalOpen(true);
   }
 
@@ -230,12 +238,18 @@ export function NutritionHub({
         portion: portion.trim() || (isBn ? "১ বাটি" : "1 bowl"),
       });
     } else {
-      addSimpleMeal(
-        mealType,
-        cleanName,
-        portion.trim() || (isBn ? "১ বাটি" : "1 bowl"),
-        mealImage
-      );
+      const slotMap = {
+        Breakfast: "breakfast",
+        Lunch: "lunch",
+        Dinner: "dinner",
+        Snack: "snack",
+      } as const;
+      void logMeal({
+        mealSlot: slotMap[mealType],
+        adequacy: mealAdequacy,
+        foodNote: `${cleanName}${portion.trim() ? ` (${portion.trim()})` : ""}`,
+      });
+      notify(isBn ? `${cleanName} যোগ হয়েছে।` : `Added ${cleanName} to today's meals.`);
     }
     setMealModalOpen(false);
   }
@@ -245,8 +259,7 @@ export function NutritionHub({
     addSimpleMeal(
       recipe.category === "snacks" ? "Snack" : "Lunch",
       title,
-      isBn ? "১ বাটি" : "1 elder bowl",
-      recipe.image
+      isBn ? "১ বাটি" : "1 elder bowl"
     );
     setSelectedRecipe(null);
   }
@@ -255,8 +268,7 @@ export function NutritionHub({
     addSimpleMeal(
       slot.slot,
       isBn ? slot.mealBn : slot.mealEn,
-      isBn ? slot.portionBn : slot.portionEn,
-      slot.image
+      isBn ? slot.portionBn : slot.portionEn
     );
   }
 
@@ -264,8 +276,7 @@ export function NutritionHub({
     addSimpleMeal(
       plate.meal,
       isBn ? plate.nameBn : plate.name,
-      isBn ? "১ প্লেট" : "1 balanced plate",
-      plate.image
+      isBn ? "১ প্লেট" : "1 balanced plate"
     );
     setActiveTab("food");
   }
@@ -1132,8 +1143,7 @@ export function NutritionHub({
                     addSimpleMeal(
                       "Lunch",
                       isBn ? "আমার প্লেটের খাবার" : "My Checked Plate",
-                      isBn ? "১ প্লেট" : "1 balanced plate",
-                      "/images/meal-veggie-bowl.jpg"
+                      isBn ? "১ প্লেট" : "1 balanced plate"
                     );
                     clearUploadedPhoto();
                     setActiveTab("food");
@@ -1420,7 +1430,6 @@ export function NutritionHub({
                       onClick={() => {
                         setFoodName(label);
                         setPortion(nextPortion);
-                        setMealImage(preset.image);
                       }}
                       className={`min-h-11 px-3 rounded-full border text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                         foodName === label
@@ -1463,6 +1472,42 @@ export function NutritionHub({
               className="w-full min-h-12 rounded-xl bg-canvas border border-border-soft px-4 text-base text-ink"
             />
           </label>
+
+          {!editingMeal && (
+            <div className="space-y-2">
+              <span className="text-sm font-bold text-ink block">
+                {isBn ? "আপনি কি পর্যাপ্ত খেয়েছেন?" : "Did you eat enough?"}
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(
+                  [
+                    { id: "full", en: "Full meal", bn: "ভালোমতো খেয়েছি" },
+                    { id: "light", en: "Light meal", bn: "অল্প খেয়েছি" },
+                    { id: "skipped", en: "Skipped", bn: "খাওয়া হয়নি" },
+                    { id: "unsure", en: "Unsure", bn: "নিশ্চিত নই" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setMealAdequacy(opt.id)}
+                    className={`min-h-11 px-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                      mealAdequacy === opt.id
+                        ? "bg-brand text-white border-brand"
+                        : "bg-canvas border-border-soft text-ink"
+                    }`}
+                  >
+                    {isBn ? opt.bn : opt.en}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-ink-muted">
+                {isBn
+                  ? "শুধুমাত্র আপনার জানানো তথ্য সংরক্ষিত হয় — কোনো পুষ্টি হিসাব অনুমান করা হয় না।"
+                  : "Saved strictly from your self-report — never calculated from photos or taps."}
+              </p>
+            </div>
+          )}
 
           <div className="flex gap-2.5 pt-1">
             <button

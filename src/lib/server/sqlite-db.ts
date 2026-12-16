@@ -1,0 +1,449 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+const globalForDb = globalThis as unknown as {
+  __shongiSqliteDb?: DatabaseSync;
+  __shongiSqlitePath?: string;
+};
+
+export function resolveDbPath(): string {
+  const custom = process.env.SHONGI_LOCAL_DB_PATH?.trim();
+  if (custom) return custom;
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), "shongi-local", "shongi.sqlite");
+  }
+  return path.join(process.cwd(), ".shongi-local", "shongi.sqlite");
+}
+
+function initSchema(db: DatabaseSync) {
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
+
+    CREATE TABLE IF NOT EXISTS profiles (
+      id TEXT PRIMARY KEY,
+      role TEXT NOT NULL CHECK (role IN ('guardian', 'caregiver')),
+      relationship_label TEXT NOT NULL DEFAULT '',
+      display_name TEXT NOT NULL,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      verified_email_at TEXT,
+      phone TEXT NOT NULL DEFAULT '',
+      verified_phone_at TEXT,
+      language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'bn')),
+      timezone TEXT NOT NULL DEFAULT 'Asia/Dhaka',
+      onboarding_completed INTEGER NOT NULL DEFAULT 0,
+      avatar_color TEXT NOT NULL DEFAULT '#FCECE0',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+    CREATE TABLE IF NOT EXISTS auth_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      purpose TEXT NOT NULL CHECK (purpose IN ('email_verify', 'password_reset')),
+      token_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id, purpose);
+
+    CREATE TABLE IF NOT EXISTS family_pools (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_by TEXT NOT NULL REFERENCES profiles(id) ON DELETE RESTRICT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS pool_memberships (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      member_role TEXT NOT NULL CHECK (member_role IN ('guardian', 'caregiver')),
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'left', 'removed')),
+      joined_at TEXT NOT NULL,
+      left_at TEXT,
+      UNIQUE (pool_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_pool_memberships_user ON pool_memberships(user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_pool_memberships_pool ON pool_memberships(pool_id, status);
+
+    CREATE TABLE IF NOT EXISTS pool_invitations (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      inviter_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      intended_role TEXT NOT NULL CHECK (intended_role IN ('guardian', 'caregiver')),
+      relationship_hint TEXT NOT NULL DEFAULT '',
+      invitee_name_hint TEXT NOT NULL DEFAULT '',
+      is_bound INTEGER NOT NULL DEFAULT 0,
+      token_hash TEXT NOT NULL UNIQUE,
+      code_hash TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (
+        status IN ('pending', 'awaiting_inviter_approval', 'accepted', 'declined', 'revoked', 'expired')
+      ),
+      claimed_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      claimed_at TEXT,
+      accepted_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      accepted_at TEXT,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_pool_invitations_pool ON pool_invitations(pool_id, status);
+
+    CREATE TABLE IF NOT EXISTS guardian_sharing_grants (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      caregiver_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending_approval' CHECK (status IN ('pending_approval', 'approved', 'revoked')),
+      share_medicines INTEGER NOT NULL DEFAULT 1,
+      share_meals INTEGER NOT NULL DEFAULT 1,
+      share_games INTEGER NOT NULL DEFAULT 1,
+      share_check_ins INTEGER NOT NULL DEFAULT 1,
+      share_emergency INTEGER NOT NULL DEFAULT 1,
+      approved_at TEXT,
+      revoked_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (pool_id, guardian_id, caregiver_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_grants_guardian ON guardian_sharing_grants(guardian_id, status);
+    CREATE INDEX IF NOT EXISTS idx_grants_caregiver ON guardian_sharing_grants(caregiver_id, status);
+
+    CREATE TABLE IF NOT EXISTS medication_schedules (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      generic_name TEXT NOT NULL DEFAULT '',
+      dosage TEXT NOT NULL DEFAULT '1 tablet',
+      instructions TEXT NOT NULL DEFAULT '',
+      reminder_time TEXT NOT NULL,
+      strip_image TEXT NOT NULL DEFAULT '/images/med-strip-bp.jpg',
+      child_voice_script_bn TEXT NOT NULL DEFAULT '',
+      recorded_audio_url TEXT,
+      active INTEGER NOT NULL DEFAULT 1,
+      archived_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_med_schedules_guardian ON medication_schedules(guardian_id, active);
+
+    CREATE TABLE IF NOT EXISTS dose_occurrences (
+      id TEXT PRIMARY KEY,
+      schedule_id TEXT REFERENCES medication_schedules(id) ON DELETE SET NULL,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      local_date TEXT NOT NULL,
+      scheduled_time TEXT NOT NULL,
+      scheduled_for_utc TEXT NOT NULL,
+      label_snapshot TEXT NOT NULL,
+      generic_name_snapshot TEXT NOT NULL DEFAULT '',
+      dosage_snapshot TEXT NOT NULL,
+      instructions_snapshot TEXT NOT NULL DEFAULT '',
+      strip_image_snapshot TEXT NOT NULL DEFAULT '/images/med-strip-bp.jpg',
+      status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'taken', 'skipped')),
+      snoozed_until_utc TEXT,
+      confirmed_at_utc TEXT,
+      confirmed_source TEXT,
+      idempotency_key TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (schedule_id, local_date)
+    );
+    CREATE INDEX IF NOT EXISTS idx_dose_occ_guardian_date ON dose_occurrences(guardian_id, local_date, scheduled_for_utc);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_dose_occ_idempotency ON dose_occurrences(guardian_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS dose_corrections (
+      id TEXT PRIMARY KEY,
+      occurrence_id TEXT NOT NULL REFERENCES dose_occurrences(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      previous_status TEXT NOT NULL,
+      new_status TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT '',
+      corrected_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_dose_corr_occ ON dose_corrections(occurrence_id);
+
+    CREATE TABLE IF NOT EXISTS meal_logs (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      local_date TEXT NOT NULL,
+      meal_slot TEXT NOT NULL CHECK (meal_slot IN ('breakfast', 'lunch', 'dinner', 'snack')),
+      adequacy TEXT NOT NULL CHECK (adequacy IN ('full', 'light', 'skipped', 'unsure')),
+      food_note TEXT NOT NULL DEFAULT '',
+      photo_url TEXT,
+      logged_at_utc TEXT NOT NULL,
+      updated_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_meals_guardian_date ON meal_logs(guardian_id, local_date, logged_at_utc);
+
+    CREATE TABLE IF NOT EXISTS game_sessions (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      game_kind TEXT NOT NULL,
+      game_title TEXT NOT NULL,
+      local_date TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('playing', 'paused', 'completed', 'abandoned')),
+      active_seconds INTEGER NOT NULL DEFAULT 0,
+      started_at_utc TEXT NOT NULL,
+      last_activity_at_utc TEXT NOT NULL,
+      ended_at_utc TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_games_guardian_date ON game_sessions(guardian_id, local_date, last_activity_at_utc);
+
+    CREATE TABLE IF NOT EXISTS check_ins (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      local_date TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('im_okay', 'mood', 'symptom')),
+      mood TEXT,
+      symptom_code TEXT,
+      note TEXT NOT NULL DEFAULT '',
+      is_urgent INTEGER NOT NULL DEFAULT 0,
+      created_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_check_ins_guardian_date ON check_ins(guardian_id, local_date, created_at_utc);
+
+    CREATE TABLE IF NOT EXISTS caregiver_nudges (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      sender_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      preset_key TEXT NOT NULL,
+      message_en TEXT NOT NULL,
+      message_bn TEXT NOT NULL,
+      response_key TEXT,
+      response_note TEXT,
+      responded_at_utc TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_nudges_guardian ON caregiver_nudges(guardian_id, created_at_utc);
+
+    CREATE TABLE IF NOT EXISTS sos_incidents (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK (status IN ('active', 'cancelled', 'resolved')),
+      is_test INTEGER NOT NULL DEFAULT 0,
+      triggered_at_utc TEXT NOT NULL,
+      cancelled_at_utc TEXT,
+      resolved_at_utc TEXT,
+      resolved_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      idempotency_key TEXT UNIQUE,
+      saved_home_address_snapshot TEXT NOT NULL DEFAULT '',
+      blood_group_snapshot TEXT NOT NULL DEFAULT '',
+      allergies_snapshot TEXT NOT NULL DEFAULT '[]',
+      active_meds_snapshot TEXT NOT NULL DEFAULT '[]',
+      notified_recipient_count INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_sos_guardian ON sos_incidents(guardian_id, triggered_at_utc);
+
+    CREATE TABLE IF NOT EXISTS sos_location_samples (
+      id TEXT PRIMARY KEY,
+      incident_id TEXT NOT NULL REFERENCES sos_incidents(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      source TEXT NOT NULL CHECK (source IN ('live_gps', 'last_known')),
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      accuracy_meters REAL,
+      captured_at_utc TEXT NOT NULL,
+      expires_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sos_loc_incident ON sos_location_samples(incident_id, captured_at_utc);
+
+    CREATE TABLE IF NOT EXISTS sos_heart_rate_samples (
+      id TEXT PRIMARY KEY,
+      incident_id TEXT REFERENCES sos_incidents(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      bpm INTEGER NOT NULL,
+      source TEXT NOT NULL CHECK (source IN ('bluetooth_hr', 'manual')),
+      device_name TEXT NOT NULL DEFAULT '',
+      measured_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sos_hr_guardian ON sos_heart_rate_samples(guardian_id, measured_at_utc);
+
+    CREATE TABLE IF NOT EXISTS sos_acknowledgements (
+      id TEXT PRIMARY KEY,
+      incident_id TEXT NOT NULL REFERENCES sos_incidents(id) ON DELETE CASCADE,
+      caregiver_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'responding' CHECK (status IN ('responding', 'arrived', 'called')),
+      note TEXT NOT NULL DEFAULT '',
+      created_at_utc TEXT NOT NULL,
+      UNIQUE (incident_id, caregiver_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      recipient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      guardian_id TEXT REFERENCES profiles(id) ON DELETE CASCADE,
+      category TEXT NOT NULL,
+      priority TEXT NOT NULL DEFAULT 'routine' CHECK (priority IN ('urgent', 'routine')),
+      title_en TEXT NOT NULL,
+      title_bn TEXT NOT NULL,
+      body_en TEXT NOT NULL,
+      body_bn TEXT NOT NULL,
+      deep_link TEXT NOT NULL DEFAULT '/',
+      dedupe_key TEXT,
+      group_key TEXT,
+      read_at_utc TEXT,
+      expires_at_utc TEXT,
+      delivery_status TEXT NOT NULL DEFAULT 'pending',
+      retry_count INTEGER NOT NULL DEFAULT 0,
+      created_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_id, created_at_utc);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(recipient_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS notification_preferences (
+      id TEXT PRIMARY KEY,
+      caregiver_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      routine_mode TEXT NOT NULL DEFAULT 'immediate' CHECK (routine_mode IN ('immediate', 'digest', 'muted')),
+      quiet_hours_enabled INTEGER NOT NULL DEFAULT 0,
+      quiet_start_hhmm TEXT NOT NULL DEFAULT '22:00',
+      quiet_end_hhmm TEXT NOT NULL DEFAULT '07:00',
+      updated_at_utc TEXT NOT NULL,
+      UNIQUE (caregiver_id, guardian_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_agent TEXT NOT NULL DEFAULT '',
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS emergency_contacts (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      relationship TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL,
+      is_primary INTEGER NOT NULL DEFAULT 0,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS medical_safety_profiles (
+      guardian_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+      blood_group TEXT NOT NULL DEFAULT '',
+      allergies TEXT NOT NULL DEFAULT '[]',
+      conditions TEXT NOT NULL DEFAULT '[]',
+      home_address TEXT NOT NULL DEFAULT '',
+      updated_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sugar_readings (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      mmol REAL NOT NULL,
+      timing TEXT NOT NULL,
+      recorded_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scheduled_calls (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      contact_name TEXT NOT NULL,
+      relationship TEXT NOT NULL DEFAULT '',
+      call_type TEXT NOT NULL,
+      location_or_note TEXT NOT NULL DEFAULT '',
+      scheduled_at_utc TEXT NOT NULL,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS bazar_items (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      quantity_label TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'groceries',
+      guard_warning_json TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS rate_limits (
+      rate_key TEXT PRIMARY KEY,
+      hits INTEGER NOT NULL DEFAULT 0,
+      window_start_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS realtime_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      target_user_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_realtime_user_seq ON realtime_events(target_user_id, seq);
+  `);
+}
+
+export function getDb(): DatabaseSync {
+  const dbPath = resolveDbPath();
+  if (globalForDb.__shongiSqliteDb && globalForDb.__shongiSqlitePath === dbPath) {
+    return globalForDb.__shongiSqliteDb;
+  }
+
+  if (dbPath !== ":memory:") {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+
+  const db = new DatabaseSync(dbPath);
+  initSchema(db);
+  globalForDb.__shongiSqliteDb = db;
+  globalForDb.__shongiSqlitePath = dbPath;
+  return db;
+}
+
+export function resetDbConnectionForTests() {
+  if (globalForDb.__shongiSqliteDb) {
+    try {
+      globalForDb.__shongiSqliteDb.close();
+    } catch {
+      // ignore
+    }
+    globalForDb.__shongiSqliteDb = undefined;
+    globalForDb.__shongiSqlitePath = undefined;
+  }
+}
+
+export function plainRow<T extends Record<string, unknown>>(
+  row: unknown
+): T | null {
+  if (!row || typeof row !== "object") return null;
+  return { ...(row as Record<string, unknown>) } as T;
+}
+
+export function plainRows<T extends Record<string, unknown>>(rows: unknown[]): T[] {
+  return rows.map((r) => ({ ...(r as Record<string, unknown>) }) as T);
+}
+
+export function runTransaction<T>(fn: (db: DatabaseSync) => T): T {
+  const db = getDb();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn(db);
+    db.exec("COMMIT");
+    return result;
+  } catch (err) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // ignore rollback errors
+    }
+    throw err;
+  }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   BookOpen,
@@ -11,6 +11,7 @@ import {
   ShoppingBag,
 } from "lucide-react";
 import { MemoryGamePanel } from "@/features/services/MemoryGamePanel";
+import { useShongi } from "@/lib/store";
 
 type GameKind = "memory" | "cards" | "proverb" | "song";
 
@@ -47,6 +48,7 @@ function shuffleList(items: string[]) {
 }
 
 export function BanglaGamesPanel() {
+  const { sendGameEvent } = useShongi();
   const [kind, setKind] = useState<GameKind | null>(null);
   const [wanted, setWanted] = useState<string[]>([]);
   const [choices, setChoices] = useState<string[]>([]);
@@ -54,8 +56,22 @@ export function BanglaGamesPanel() {
   const [hidden, setHidden] = useState(false);
   const [qIndex, setQIndex] = useState(0);
   const [message, setMessage] = useState("");
+  const activeSessionRef = useRef<string | null>(null);
 
-  function start(selected: GameKind) {
+  useEffect(() => {
+    return () => {
+      if (activeSessionRef.current) {
+        void sendGameEvent({
+          sessionId: activeSessionRef.current,
+          gameKind: "bangla_game",
+          gameTitle: "Bangla Brain Game",
+          action: "pause",
+        });
+      }
+    };
+  }, [sendGameEvent]);
+
+  async function start(selected: GameKind) {
     setKind(selected);
     setMessage("");
     setQIndex(0);
@@ -66,12 +82,49 @@ export function BanglaGamesPanel() {
       setFound([]);
       setHidden(false);
     }
+    if (selected !== "cards") {
+      const title =
+        selected === "memory"
+          ? "Bazar List Recall"
+          : selected === "proverb"
+            ? "Finish the Proverb"
+            : "Finish the Song";
+      const sid = await sendGameEvent({
+        gameKind: selected,
+        gameTitle: title,
+        action: "start",
+      });
+      activeSessionRef.current = sid;
+    }
+  }
+
+  function closeGameToMenu() {
+    if (activeSessionRef.current) {
+      void sendGameEvent({
+        sessionId: activeSessionRef.current,
+        gameKind: kind || "bangla_game",
+        gameTitle: "Bangla Brain Game",
+        action: "pause",
+      });
+      activeSessionRef.current = null;
+    }
+    setKind(null);
   }
 
   function handleGuess(item: string) {
     if (wanted.includes(item)) {
-      if (!found.includes(item)) setFound([...found, item]);
+      const nextFound = found.includes(item) ? found : [...found, item];
+      setFound(nextFound);
       setMessage("ঠিক!");
+      if (nextFound.length === wanted.length && activeSessionRef.current) {
+        void sendGameEvent({
+          sessionId: activeSessionRef.current,
+          gameKind: "memory",
+          gameTitle: "Bazar List Recall",
+          action: "complete",
+          activeSecondsDelta: 30,
+        });
+      }
     } else {
       setMessage("আবার চেষ্টা করুন");
     }
@@ -82,14 +135,26 @@ export function BanglaGamesPanel() {
     const current = QUIZZES[kind].questions[qIndex];
     if (!current) return;
     if (current[2] === item) {
-      setQIndex((i) => i + 1);
+      const nextIdx = qIndex + 1;
+      setQIndex(nextIdx);
       setMessage("ঠিক!");
+      if (
+        nextIdx >= QUIZZES[kind].questions.length &&
+        activeSessionRef.current
+      ) {
+        void sendGameEvent({
+          sessionId: activeSessionRef.current,
+          gameKind: kind,
+          gameTitle: QUIZZES[kind].title,
+          action: "complete",
+          activeSecondsDelta: 30,
+        });
+      }
     } else {
       setMessage("আবার চেষ্টা করুন");
     }
   }
 
-  // Menu of the 4 Elder-Friendly Brain Games (including Memory Card Matching!)
   if (!kind) {
     const cards: {
       id: GameKind;
@@ -103,34 +168,34 @@ export function BanglaGamesPanel() {
         bn: "জোড়া মেলান",
         en: "Memory card match",
         Icon: LayoutGrid,
-        bg: "bg-[#4E9BEF]",
+        bg: "bg-brand",
       },
       {
         id: "memory",
         bn: "বাজারের তালিকা",
         en: "List recall",
         Icon: ShoppingBag,
-        bg: "bg-[#45CBB0]",
+        bg: "bg-teal",
       },
       {
         id: "proverb",
         bn: "প্রবাদ",
         en: "Finish the proverb",
         Icon: BookOpen,
-        bg: "bg-[#5B8DEF]",
+        bg: "bg-brand",
       },
       {
         id: "song",
         bn: "গান",
         en: "Finish the song",
         Icon: Music,
-        bg: "bg-[#3EB7B0]",
+        bg: "bg-teal",
       },
     ];
 
     return (
       <section className="space-y-4">
-        <h2 className="text-[clamp(1.35rem,5.5vw,1.65rem)] font-extrabold text-ink">
+        <h2 className="font-serif text-[clamp(1.35rem,5.5vw,1.65rem)] font-semibold text-ink">
           খেলা · Brain Games
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
@@ -138,14 +203,15 @@ export function BanglaGamesPanel() {
             <button
               key={id}
               type="button"
-              onClick={() => start(id)}
-              className="shongi-card rounded-[1.5rem] sm:rounded-[2rem] p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:border-brand/50 transition-all cursor-pointer min-w-0"
+              data-testid={`game-card-${id}`}
+              onClick={() => void start(id)}
+              className="shongi-card rounded-[20px] p-4 sm:p-5 flex items-center justify-between gap-3 text-left hover:border-brand cursor-pointer min-w-0"
             >
               <div className="flex items-center gap-3.5 min-w-0">
                 <span
-                  className={`h-13 w-13 sm:h-14 sm:w-14 rounded-2xl ${bg} text-white flex items-center justify-center shrink-0 shadow-xs`}
+                  className={`h-13 w-13 rounded-2xl ${bg} text-white flex items-center justify-center shrink-0`}
                 >
-                  <Icon className="h-6 w-6 sm:h-7 sm:w-7" />
+                  <Icon className="h-6 w-6" />
                 </span>
                 <div className="min-w-0">
                   <p className="text-lg font-extrabold text-ink leading-snug break-words">
@@ -164,14 +230,14 @@ export function BanglaGamesPanel() {
     );
   }
 
-  // Memory Card Matching Game view
   if (kind === "cards") {
     return (
       <div className="space-y-4">
         <button
           type="button"
-          onClick={() => setKind(null)}
-          className="min-h-12 px-5 rounded-full bg-surface border border-border-soft text-base font-bold text-ink inline-flex items-center gap-2 hover:bg-sky-soft cursor-pointer"
+          data-testid="close-game-btn"
+          onClick={closeGameToMenu}
+          className="min-h-12 px-5 rounded-full bg-surface border border-border-soft text-base font-bold text-ink inline-flex items-center gap-2 hover:bg-peach cursor-pointer"
         >
           <ArrowLeft className="h-5 w-5 text-brand" />
           <span>সব খেলা · All Games</span>
@@ -189,8 +255,8 @@ export function BanglaGamesPanel() {
       : undefined;
 
   return (
-    <section className="shongi-card rounded-[1.75rem] sm:rounded-[2.25rem] p-4 sm:p-6 space-y-5 max-w-xl mx-auto text-center">
-      <h2 className="text-[clamp(1.25rem,5vw,1.6rem)] font-extrabold text-ink leading-snug">
+    <section className="shongi-card rounded-[24px] p-5 sm:p-6 space-y-5 max-w-xl mx-auto text-center">
+      <h2 className="font-serif text-[clamp(1.25rem,5vw,1.6rem)] font-semibold text-ink leading-snug">
         {kind === "memory" ? "বাজারের তালিকা" : QUIZZES[kind].title}
       </h2>
 
@@ -201,7 +267,7 @@ export function BanglaGamesPanel() {
             {wanted.map((item) => (
               <span
                 key={item}
-                className="px-6 py-3 rounded-full bg-sky-soft text-brand text-xl font-extrabold"
+                className="px-6 py-3 rounded-full bg-peach text-ink text-xl font-extrabold"
               >
                 {item}
               </span>
@@ -210,7 +276,7 @@ export function BanglaGamesPanel() {
           <button
             type="button"
             onClick={() => setHidden(true)}
-            className="min-h-14 px-8 rounded-full elder-gradient text-white text-lg font-extrabold cursor-pointer shadow-md"
+            className="min-h-14 px-8 rounded-full bg-brand text-white text-lg font-extrabold cursor-pointer"
           >
             মনে রেখেছি · Ready
           </button>
@@ -231,9 +297,9 @@ export function BanglaGamesPanel() {
                   type="button"
                   disabled={isFound}
                   onClick={() => handleGuess(item)}
-                  className={`min-h-15 rounded-2xl text-lg font-extrabold border-2 transition-all cursor-pointer ${
+                  className={`min-h-15 rounded-2xl text-lg font-extrabold border-2 cursor-pointer ${
                     isFound
-                      ? "bg-[#2EB88B] text-white border-[#2EB88B]"
+                      ? "bg-brand text-white border-brand"
                       : "bg-canvas border-border-soft text-ink hover:border-brand"
                   }`}
                 >
@@ -258,7 +324,7 @@ export function BanglaGamesPanel() {
                     key={opt}
                     type="button"
                     onClick={() => handleAnswer(opt)}
-                    className="min-h-15 rounded-2xl bg-sky-soft hover:bg-brand hover:text-white text-ink text-lg font-extrabold transition-colors cursor-pointer"
+                    className="min-h-15 rounded-2xl bg-peach hover:bg-brand hover:text-white text-ink text-lg font-extrabold transition-colors cursor-pointer"
                   >
                     {opt}
                   </button>
@@ -266,7 +332,7 @@ export function BanglaGamesPanel() {
               </div>
             </>
           ) : (
-            <p className="text-2xl font-extrabold text-[#2EB88B]">
+            <p className="text-2xl font-extrabold text-brand">
               দারুণ খেলেছেন! ✓
             </p>
           )}
@@ -282,7 +348,7 @@ export function BanglaGamesPanel() {
       <div className="flex flex-wrap justify-center gap-3 pt-2">
         <button
           type="button"
-          onClick={() => start(kind)}
+          onClick={() => void start(kind)}
           className="min-h-12 px-5 rounded-full bg-canvas border border-border-soft text-base font-bold text-ink inline-flex items-center gap-1.5 cursor-pointer"
         >
           <RotateCcw className="h-4 w-4 shrink-0" />
@@ -290,7 +356,8 @@ export function BanglaGamesPanel() {
         </button>
         <button
           type="button"
-          onClick={() => setKind(null)}
+          data-testid="close-game-btn"
+          onClick={closeGameToMenu}
           className="min-h-12 px-5 rounded-full bg-canvas border border-border-soft text-base font-bold text-ink inline-flex items-center gap-1.5 cursor-pointer"
         >
           <ArrowLeft className="h-4 w-4 shrink-0" />

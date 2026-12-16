@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { RotateCcw, Sparkles } from "lucide-react";
+import { useShongi } from "@/lib/store";
 
 const DECK_ITEMS = [
   { key: "dal", emoji: "🍲", label: "Dal" },
@@ -27,8 +28,9 @@ function createInitialDeck(pairCount: number): CardItem[] {
     uid: idx,
     matched: false,
   }));
-  // Deterministic interleave for SSR/prerender safety
-  return doubled.sort((a, b) => ((a.uid * 5 + 3) % 13) - ((b.uid * 5 + 3) % 13));
+  return doubled.sort(
+    (a, b) => ((a.uid * 5 + 3) % 13) - ((b.uid * 5 + 3) % 13)
+  );
 }
 
 function createShuffledDeck(pairCount: number): CardItem[] {
@@ -46,6 +48,7 @@ function createShuffledDeck(pairCount: number): CardItem[] {
 }
 
 export function MemoryGamePanel() {
+  const { sendGameEvent } = useShongi();
   const [pairCount, setPairCount] = useState(4);
   const [cards, setCards] = useState<CardItem[]>(() => createInitialDeck(4));
   const [flipped, setFlipped] = useState<number[]>([]);
@@ -53,13 +56,114 @@ export function MemoryGamePanel() {
     "Turn over two cards to find matching pairs. Take all the time you like."
   );
 
+  const sessionIdRef = useRef<string | null>(null);
+  const startedRef = useRef(false);
+  const completedRef = useRef(false);
+  const lastInteractionMsRef = useRef<number>(0);
+
   const matchedPairs = cards.filter((c) => c.matched).length / 2;
   const allFound = matchedPairs === pairCount;
+
+  // Instrument active session heartbeat, visibility pause & clean exit
+  useEffect(() => {
+    const heartbeatId = setInterval(() => {
+      if (
+        !startedRef.current ||
+        completedRef.current ||
+        !sessionIdRef.current ||
+        document.hidden
+      ) {
+        return;
+      }
+      if (Date.now() - lastInteractionMsRef.current > 60_000) {
+        void sendGameEvent({
+          sessionId: sessionIdRef.current,
+          gameKind: "memory_pairs",
+          gameTitle: "Memory Pairs",
+          action: "pause",
+          activeSecondsDelta: 0,
+        });
+        return;
+      }
+      void sendGameEvent({
+        sessionId: sessionIdRef.current,
+        gameKind: "memory_pairs",
+        gameTitle: "Memory Pairs",
+        action: "heartbeat",
+        activeSecondsDelta: 15,
+      });
+    }, 15_000);
+
+    const handleVisibility = () => {
+      if (document.hidden && startedRef.current && !completedRef.current) {
+        void sendGameEvent({
+          sessionId: sessionIdRef.current ?? undefined,
+          gameKind: "memory_pairs",
+          gameTitle: "Memory Pairs",
+          action: "pause",
+          activeSecondsDelta: 0,
+        });
+      }
+    };
+
+    const handlePageHide = () => {
+      if (startedRef.current && !completedRef.current) {
+        navigator.sendBeacon?.(
+          "/api/guardian/games",
+          new Blob(
+            [
+              JSON.stringify({
+                sessionId: sessionIdRef.current ?? undefined,
+                gameKind: "memory_pairs",
+                gameTitle: "Memory Pairs",
+                action: "pause",
+                activeSecondsDelta: 0,
+              }),
+            ],
+            { type: "application/json" }
+          )
+        );
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", handlePageHide);
+
+    return () => {
+      clearInterval(heartbeatId);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", handlePageHide);
+      if (startedRef.current && !completedRef.current) {
+        void sendGameEvent({
+          sessionId: sessionIdRef.current ?? undefined,
+          gameKind: "memory_pairs",
+          gameTitle: "Memory Pairs",
+          action: "pause",
+          activeSecondsDelta: 0,
+        });
+      }
+    };
+  }, [sendGameEvent]);
+
+  async function ensureSessionStarted() {
+    if (startedRef.current && !completedRef.current) return;
+    startedRef.current = true;
+    completedRef.current = false;
+    const id = await sendGameEvent({
+      gameKind: "memory_pairs",
+      gameTitle: "Memory Pairs",
+      action: "start",
+    });
+    sessionIdRef.current = id;
+  }
 
   function startNewGame(count = pairCount) {
     setPairCount(count);
     setCards(createShuffledDeck(count));
     setFlipped([]);
+    startedRef.current = false;
+    completedRef.current = false;
+    sessionIdRef.current = null;
     setStatus("Fresh cards dealt! Choose your first card.");
   }
 
@@ -67,6 +171,8 @@ export function MemoryGamePanel() {
     if (flipped.length === 2 || flipped.includes(uid)) return;
     const card = cards.find((c) => c.uid === uid);
     if (!card || card.matched) return;
+
+    void ensureSessionStarted();
 
     const nextFlipped = [...flipped, uid];
     setFlipped(nextFlipped);
@@ -84,6 +190,18 @@ export function MemoryGamePanel() {
       setCards(updated);
       setFlipped([]);
       const done = updated.every((c) => c.matched);
+      if (done) {
+        completedRef.current = true;
+        if (sessionIdRef.current) {
+          void sendGameEvent({
+            sessionId: sessionIdRef.current,
+            gameKind: "memory_pairs",
+            gameTitle: "Memory Pairs",
+            action: "complete",
+            activeSecondsDelta: 10,
+          });
+        }
+      }
       setStatus(
         done
           ? `Wonderful! You found all ${pairCount} matching pairs!`
@@ -100,7 +218,7 @@ export function MemoryGamePanel() {
   }
 
   return (
-    <section className="shongi-card rounded-[1.75rem] p-4 sm:p-6 space-y-5">
+    <section className="shongi-card rounded-[24px] p-5 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="font-serif text-2xl font-semibold text-ink">
@@ -125,7 +243,7 @@ export function MemoryGamePanel() {
           <button
             type="button"
             onClick={() => startNewGame(pairCount)}
-            className="min-h-12 px-4 rounded-full bg-sage-soft text-mint-ink text-sm font-semibold flex items-center gap-1.5 hover:bg-brand hover:text-white transition-colors cursor-pointer"
+            className="min-h-12 px-4 rounded-full bg-peach text-ink text-sm font-semibold flex items-center gap-1.5 cursor-pointer"
           >
             <RotateCcw className="h-4 w-4 shrink-0" />
             <span>New game</span>
@@ -149,9 +267,13 @@ export function MemoryGamePanel() {
               key={card.uid}
               type="button"
               disabled={card.matched}
-              onClick={() => handleFlip(card.uid)}
+              data-testid={`memory-card-${index}`}
+              onClick={() => {
+                lastInteractionMsRef.current = Date.now();
+                handleFlip(card.uid);
+              }}
               aria-pressed={isOpen}
-              className={`min-h-24 rounded-2xl border-2 p-3 flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              className={`min-h-24 rounded-2xl border-2 p-3 flex flex-col items-center justify-center gap-1.5 cursor-pointer ${
                 card.matched
                   ? "bg-sage-soft border-brand text-brand"
                   : isOpen
@@ -189,7 +311,7 @@ export function MemoryGamePanel() {
           <button
             type="button"
             onClick={coverMismatch}
-            className="min-h-12 px-5 rounded-full bg-brand text-white text-sm font-semibold hover:bg-brand-hover cursor-pointer"
+            className="min-h-12 px-5 rounded-full bg-brand text-white text-sm font-semibold cursor-pointer"
           >
             Cover cards
           </button>

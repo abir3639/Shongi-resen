@@ -3,13 +3,14 @@
 import React, { useEffect, useState } from "react";
 import { Square, Volume2 } from "lucide-react";
 import { speakWarmFemaleVoice, stopBanglaSpeech } from "@/lib/bangla-voice";
-import { formatCallDateTime, formatTime12h } from "@/lib/format";
 import { useShongi } from "@/lib/store";
+import { formatTimeInTimezone } from "@/lib/timezone";
 
 export function ReadDayAloudButton({ className = "" }: { className?: string }) {
-  const { state, notify } = useShongi();
+  const { state, sessionProfile, guardianData, notify } = useShongi();
   const [speaking, setSpeaking] = useState(false);
   const lang = state.profile.language;
+  const tz = sessionProfile?.timezone ?? "Asia/Dhaka";
 
   useEffect(() => {
     return () => {
@@ -18,41 +19,64 @@ export function ReadDayAloudButton({ className = "" }: { className?: string }) {
   }, []);
 
   function buildScheduleSpeech(): string {
-    const meds = state.medications;
-    const nextCall = state.calls[0];
+    const doses = guardianData?.doses ?? [];
+    const meals = guardianData?.meals ?? [];
+    const nextCall = guardianData?.scheduledCalls[0] ?? state.calls[0];
+    const displayName = sessionProfile?.displayName || state.profile.name || "Friend";
+
     if (lang === "bn") {
-      const medLines = meds.map(
-        (m) =>
-          `${formatTime12h(m.reminderTime, "bn")} এ ${m.label}, ${
-            m.taken ? "নেওয়া হয়েছে" : "এখনও বাকি আছে"
-          }`
-      );
+      const medLines = doses.length
+        ? doses.map((d) => {
+            const timeStr = formatTimeInTimezone(d.scheduledForUtc, tz, "bn");
+            const statusStr =
+              d.derivedState === "confirmed"
+                ? "নেওয়া হয়েছে"
+                : d.derivedState === "skipped"
+                  ? "বাদ দেওয়া হয়েছে"
+                  : d.derivedState === "snoozed"
+                    ? "কিছুক্ষণ পর নেওয়া হবে"
+                    : "এখনো বাকি আছে";
+            return `${timeStr} এ ${d.labelSnapshot}, ${statusStr}`;
+          })
+        : ["আজ কোনো ওষুধ নির্ধারিত নেই"];
+
+      const mealLine = meals.length
+        ? `আজ ${meals.length} বেলা খাবারের তথ্য সংরক্ষিত হয়েছে।`
+        : "আজ এখনো কোনো খাবারের তথ্য লেখা হয়নি।";
+
       const callLine = nextCall
-        ? `পরবর্তী সময়সূচী: ${nextCall.contactName}, ${formatCallDateTime(
-            nextCall.scheduledAt,
-            "bn"
-          )}।`
+        ? `পরবর্তী যোগাযোগ: ${nextCall.contactName}।`
         : "";
-      return `নমস্কার ${state.profile.name}। আজ আপনার ওষুধের তালিকা: ${medLines.join(
+      return `নমস্কার ${displayName}। আজ আপনার ওষুধের তালিকা: ${medLines.join(
         "। "
-      )}। ${callLine}`;
+      )}। ${mealLine} ${callLine}`;
     }
 
-    const medLines = meds.map(
-      (m) =>
-        `${m.label} at ${formatTime12h(m.reminderTime, "en")}, ${
-          m.taken ? "already taken" : "still to take"
-        }`
-    );
+    const medLines = doses.length
+      ? doses.map((d) => {
+          const timeStr = formatTimeInTimezone(d.scheduledForUtc, tz, "en");
+          const statusStr =
+            d.derivedState === "confirmed"
+              ? "already confirmed"
+              : d.derivedState === "skipped"
+                ? "skipped"
+                : d.derivedState === "snoozed"
+                  ? "snoozed for later"
+                  : "still scheduled";
+          return `${d.labelSnapshot} at ${timeStr}, ${statusStr}`;
+        })
+      : ["No medicines are scheduled yet today"];
+
+    const mealLine = meals.length
+      ? `${meals.length} meal check-in${meals.length === 1 ? "" : "s"} recorded today.`
+      : "No meals have been logged yet today.";
+
     const callLine = nextCall
-      ? `Your next upcoming event is ${nextCall.contactName} on ${formatCallDateTime(
-          nextCall.scheduledAt,
-          "en"
-        )}.`
-      : "No upcoming calls scheduled right now.";
-    return `Hello ${state.profile.name}. Here is your schedule for today. ${medLines.join(
+      ? `Next planned contact is with ${nextCall.contactName}.`
+      : "No upcoming family calls scheduled.";
+    return `Hello ${displayName}. Here is your day summary. ${medLines.join(
       ". "
-    )}. ${callLine}`;
+    )}. ${mealLine} ${callLine}`;
   }
 
   function handleToggleSpeech() {
@@ -87,12 +111,12 @@ export function ReadDayAloudButton({ className = "" }: { className?: string }) {
     >
       {speaking ? (
         <>
-          <Square className="h-4 w-4 fill-current" />
+          <Square className="h-4 w-4 fill-current shrink-0" />
           <span>{lang === "bn" ? "পড়া থামান" : "Stop reading"}</span>
         </>
       ) : (
         <>
-          <Volume2 className="h-4 w-4 text-brand" />
+          <Volume2 className="h-4 w-4 text-brand shrink-0" />
           <span>
             {lang === "bn" ? "আমার দিনটি পড়ে শোনাও" : "Read my day aloud"}
           </span>

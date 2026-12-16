@@ -1,421 +1,351 @@
 "use client";
 
 import React, { useState } from "react";
-import Image from "next/image";
+import Link from "next/link";
 import {
-  AlertTriangle,
+  CheckCircle2,
   Phone,
   Plus,
-  Send,
-  ShoppingBasket,
-  Video,
+  ShieldCheck,
+  ShieldOff,
+  Trash2,
+  Users,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
+import { FamilyInviteCard } from "@/components/shared/FamilyInviteCard";
 import { Modal } from "@/components/ui/Modal";
-import { formatCallDateTime, safeTelHref } from "@/lib/format";
+import type { GuardianSharingGrant } from "@/lib/domain/types";
+import { safeTelHref } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { useShongi } from "@/lib/store";
-import type { FamilyContact, FamilyMessage } from "@/lib/types";
 
 export function ConnectView() {
   const {
-    state,
-    addContact,
-    sendFamilyReply,
-    markMessageRead,
-    acknowledgeFamilyAlert,
+    sessionProfile,
+    guardianData,
+    refreshSessionAndData,
     notify,
   } = useShongi();
-  const dict = t(state.profile.language);
+
+  const lang = sessionProfile?.language ?? "en";
+  const isBn = lang === "bn";
+  const dict = t(lang);
 
   const [addContactOpen, setAddContactOpen] = useState(false);
-  const [selectedContact, setSelectedContact] = useState<FamilyContact | null>(
-    null
-  );
-  const [activeMessage, setActiveMessage] = useState<FamilyMessage | null>(
-    null
-  );
-  const [replyText, setReplyText] = useState("");
   const [cName, setCName] = useState("");
-  const [cRelation, setCRelation] = useState("");
+  const [cRel, setCRel] = useState("Daughter");
   const [cPhone, setCPhone] = useState("");
 
-  const nextVideoOrPhone =
-    state.calls.find((c) => c.callType !== "appointment") ?? state.calls[0];
+  const grants = guardianData?.grants ?? [];
+  const contacts = guardianData?.emergencyContacts ?? [];
 
-  const liveActiveMessage = activeMessage
-    ? state.messages.find((m) => m.id === activeMessage.id) ?? activeMessage
-    : null;
-
-  function handleAddContact(e: React.FormEvent) {
-    e.preventDefault();
-    if (!cName.trim()) return;
-    addContact({
-      name: cName,
-      relationship: cRelation.trim() || "Family",
-      phone: cPhone.trim(),
+  async function patchGrant(
+    grant: GuardianSharingGrant,
+    patch: Partial<{
+      status: "approved" | "revoked";
+      shareMedicines: boolean;
+      shareMeals: boolean;
+      shareGames: boolean;
+      shareCheckIns: boolean;
+      shareEmergency: boolean;
+    }>
+  ) {
+    const res = await fetch(`/api/grants/${grant.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
     });
-    setCName("");
-    setCRelation("");
-    setCPhone("");
-    setAddContactOpen(false);
+    if (res.ok) {
+      await refreshSessionAndData();
+      notify(
+        patch.status === "revoked"
+          ? isBn
+            ? "অনুমতি সাথে সাথে বাতিল করা হয়েছে।"
+            : "Access revoked immediately."
+          : isBn
+            ? "অনুমতি সংরক্ষিত হয়েছে।"
+            : "Sharing preferences saved."
+      );
+    }
   }
 
-  function handleSendReply(e: React.FormEvent) {
+  async function handleAddContact(e: React.FormEvent) {
     e.preventDefault();
-    if (!liveActiveMessage || !replyText.trim()) return;
-    sendFamilyReply(liveActiveMessage.id, replyText);
-    setReplyText("");
+    if (!cName.trim() || !cPhone.trim()) return;
+    await fetch("/api/guardian/emergency-contacts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: cName.trim(),
+        relationship: cRel.trim(),
+        phone: cPhone.trim(),
+        isPrimary: contacts.length === 0,
+      }),
+    });
+    setCName("");
+    setCPhone("");
+    setAddContactOpen(false);
+    await refreshSessionAndData();
+  }
+
+  async function handleDeleteContact(id: string) {
+    await fetch(
+      `/api/guardian/emergency-contacts?id=${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    );
+    await refreshSessionAndData();
   }
 
   return (
     <AppShell>
-      <div className="space-y-6 sm:space-y-7">
-        {/* Clean Page Header */}
-        <h1 className="font-serif text-[clamp(1.6rem,6.5vw,2.25rem)] font-semibold text-ink leading-tight">
-          {dict.connect.title}
-        </h1>
-
-        {/* Active Parent Safety Alerts (only appears when triggered) */}
-        {state.familyAlerts.some((a) => !a.acknowledged) && (
-          <section
-            role="alert"
-            className="rounded-3xl bg-danger text-white p-4 sm:p-5 space-y-3 shadow-md"
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-serif text-[clamp(1.65rem,6vw,2.25rem)] font-semibold text-ink">
+              {dict.connect.title}
+            </h1>
+            <p className="text-sm sm:text-base text-ink-secondary">
+              {isBn
+                ? "কোন পরিবারের সদস্য কী তথ্য দেখতে পাবেন তা আপনি নিজেই ঠিক করেন।"
+                : "Invite family members and decide exactly which categories each caregiver can view."}
+            </p>
+          </div>
+          <Link
+            href="/join"
+            className="min-h-12 px-4 rounded-full bg-surface border border-border-soft text-sm font-bold text-ink inline-flex items-center gap-1.5 hover:bg-peach"
           >
-            <div className="flex items-center gap-2 font-extrabold text-lg">
-              <AlertTriangle className="h-6 w-6 shrink-0" />
-              <span>Parent Safety Alerts</span>
-            </div>
-            {state.familyAlerts
-              .filter((a) => !a.acknowledged)
-              .map((alert) => (
-                <div
-                  key={alert.id}
-                  className="rounded-2xl bg-white/15 p-4 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="font-bold text-base break-words">{alert.title}</p>
-                    <p className="text-sm opacity-95 mt-0.5 break-words">{alert.details}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => acknowledgeFamilyAlert(alert.id)}
-                    className="min-h-12 px-5 rounded-full bg-white text-danger text-sm font-extrabold cursor-pointer shrink-0"
-                  >
-                    Okay
-                  </button>
-                </div>
-              ))}
-          </section>
-        )}
-
-        {/* Shared Bazar List (No Money / No Payment) */}
-        {state.bazarOrders.some((o) => o.status === "pending_payment") && (
-          <section className="shongi-peach-card rounded-3xl p-4 sm:p-5 space-y-3">
-            <div className="flex items-center gap-2 font-extrabold text-lg text-ink">
-              <ShoppingBasket className="h-6 w-6 text-brand shrink-0" />
-              <span>Shared Bazar List</span>
-            </div>
-            {state.bazarOrders
-              .filter((o) => o.status === "pending_payment")
-              .map((order) => (
-                <div
-                  key={order.id}
-                  className="rounded-2xl bg-surface border border-border-soft p-4"
-                >
-                  <p className="font-bold text-base text-ink break-words">
-                    {order.items
-                      .map((i) => `${i.quantityLabel} ${i.name}`)
-                      .join(", ")}
-                  </p>
-                </div>
-              ))}
-          </section>
-        )}
-
-        {/* Clean Reference Layout: Family, Upcoming Call, Messages */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-7">
-          <div className="lg:col-span-7 space-y-6 sm:space-y-7">
-            {/* Family & Friends Circles */}
-            <section className="space-y-4">
-              <h2 className="text-xl sm:text-2xl font-bold text-ink">
-                {dict.connect.familyFriends}
-              </h2>
-
-              <div className="flex items-start gap-3.5 sm:gap-4 overflow-x-auto snap-x snap-mandatory pb-2">
-                {state.contacts.map((person) => (
-                  <button
-                    key={person.id}
-                    type="button"
-                    onClick={() => setSelectedContact(person)}
-                    className="flex flex-col items-center gap-2 shrink-0 snap-start w-22 group cursor-pointer"
-                  >
-                    <span
-                      style={{ backgroundColor: person.avatarColor }}
-                      className="h-18 w-18 rounded-full flex items-center justify-center text-xl font-bold text-ink border-2 border-surface shadow-sm group-hover:scale-105 transition-transform"
-                    >
-                      {person.initials}
-                    </span>
-                    <span className="text-base font-bold text-ink leading-tight truncate w-full text-center">
-                      {person.name}
-                    </span>
-                    <span className="text-xs text-ink-secondary leading-tight truncate w-full text-center">
-                      {person.relationship}
-                    </span>
-                  </button>
-                ))}
-
-                <button
-                  type="button"
-                  onClick={() => setAddContactOpen(true)}
-                  className="flex flex-col items-center gap-2 shrink-0 snap-start w-22 cursor-pointer group"
-                >
-                  <span className="h-18 w-18 rounded-full bg-surface border-2 border-dashed border-border-soft flex items-center justify-center text-ink-secondary group-hover:border-brand group-hover:text-brand transition-colors">
-                    <Plus className="h-7 w-7" />
-                  </span>
-                  <span className="text-sm font-bold text-ink-secondary text-center">
-                    {dict.connect.addMore}
-                  </span>
-                </button>
-              </div>
-            </section>
-
-            {/* Upcoming Call Peach Hero Card */}
-            {nextVideoOrPhone && (
-              <section className="shongi-peach-card rounded-[1.75rem] sm:rounded-[2rem] p-4 sm:p-6 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-3 min-w-0 flex-1">
-                  <span className="text-xs font-bold uppercase tracking-wider text-ink-secondary block">
-                    {dict.connect.upcomingCall}
-                  </span>
-                  <div>
-                    <h3 className="text-xl font-bold text-ink leading-snug break-words">
-                      {nextVideoOrPhone.callType === "video"
-                        ? `Video call with ${nextVideoOrPhone.contactName}`
-                        : nextVideoOrPhone.contactName}
-                    </h3>
-                    <p className="text-sm sm:text-base text-ink-secondary mt-1">
-                      {formatCallDateTime(
-                        nextVideoOrPhone.scheduledAt,
-                        state.profile.language
-                      )}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      notify(`Joining call with ${nextVideoOrPhone.contactName}...`)
-                    }
-                    className="w-full sm:w-auto min-h-13 px-7 rounded-full bg-brand text-white text-base font-bold hover:bg-brand-hover transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
-                  >
-                    <Video className="h-5 w-5 shrink-0" />
-                    <span>{dict.connect.join}</span>
-                  </button>
-                </div>
-                <div className="relative w-full aspect-[16/9] sm:aspect-auto sm:h-34 sm:w-44 shrink-0 rounded-2xl overflow-hidden border border-[#EED2BC]">
-                  <Image
-                    src="/images/connect-videocall.jpg"
-                    alt="Warm family video call"
-                    fill
-                    sizes="(max-width: 640px) 100vw, 180px"
-                    className="object-cover"
-                  />
-                </div>
-              </section>
-            )}
-          </div>
-
-          {/* Right Column: Messages */}
-          <div className="lg:col-span-5 space-y-4">
-            <h2 className="text-xl sm:text-2xl font-bold text-ink">
-              {dict.connect.messages}
-            </h2>
-
-            <div className="shongi-card rounded-[1.75rem] sm:rounded-[2rem] divide-y divide-border-soft overflow-hidden">
-              {state.messages.map((msg) => (
-                <button
-                  key={msg.id}
-                  type="button"
-                  onClick={() => {
-                    markMessageRead(msg.id);
-                    setActiveMessage(msg);
-                  }}
-                  className="w-full p-4 sm:p-5 flex items-center gap-3.5 sm:gap-4 text-left hover:bg-canvas transition-colors cursor-pointer"
-                >
-                  <span
-                    style={{ backgroundColor: msg.avatarColor }}
-                    className="h-12 w-12 sm:h-14 sm:w-14 rounded-full shrink-0 flex items-center justify-center font-bold text-base text-ink relative"
-                  >
-                    {msg.initials}
-                    {msg.unread && (
-                      <span className="absolute -top-0.5 -right-0.5 h-4 w-4 rounded-full bg-brand ring-2 ring-surface" />
-                    )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-bold text-base sm:text-lg text-ink truncate">
-                        {msg.senderName}
-                      </p>
-                      <span className="text-xs sm:text-sm text-ink-muted shrink-0">
-                        {msg.timeLabel}
-                      </span>
-                    </div>
-                    <p className="text-sm sm:text-base text-ink-secondary truncate mt-0.5">
-                      {msg.preview}
-                    </p>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
+            <Users className="h-4 w-4 text-brand" />
+            <span>{isBn ? "কোড দিয়ে যোগ দিন" : "Enter Invite Code"}</span>
+          </Link>
         </div>
+
+        {/* Per-Caregiver Explicit Approval & Consent Management */}
+        <section className="shongi-card rounded-[20px] p-5 space-y-4">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-brand" />
+            <h2 className="font-serif text-xl font-semibold text-ink">
+              {isBn
+                ? "কেয়ারগিভার অনুমোদন ও তথ্য শেয়ার নিয়ন্ত্রণ"
+                : "Caregiver Approvals & Sharing Categories"}
+            </h2>
+          </div>
+
+          {grants.length === 0 ? (
+            <p className="text-sm sm:text-base text-ink-secondary">
+              {isBn
+                ? "এখনো কোনো সন্তান বা কেয়ারগিভার ফ্যামিলি পুলে যুক্ত হননি। নিচের ফর্ম থেকে আমন্ত্রণ জানান।"
+                : "No caregivers have joined your Family Pool yet. Send an invite below whenever you are ready."}
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {grants.map((grant) => (
+                <div
+                  key={grant.id}
+                  data-testid={`consent-card-${grant.caregiverId}`}
+                  className="rounded-2xl bg-canvas border border-border-soft p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-bold text-lg text-ink">
+                        {grant.caregiverName}
+                      </p>
+                      <p className="text-xs sm:text-sm text-ink-secondary">
+                        {grant.caregiverRelationship || "Caregiver"} ·{" "}
+                        <span
+                          className={`font-bold ${
+                            grant.status === "approved"
+                              ? "text-brand"
+                              : grant.status === "revoked"
+                                ? "text-danger"
+                                : "text-accent"
+                          }`}
+                        >
+                          {grant.status === "approved"
+                            ? dict.consent.approved
+                            : grant.status === "revoked"
+                              ? dict.consent.revoked
+                              : dict.consent.pending}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {grant.status !== "approved" && (
+                        <button
+                          type="button"
+                          data-testid={`approve-grant-${grant.caregiverId}`}
+                          onClick={() =>
+                            void patchGrant(grant, { status: "approved" })
+                          }
+                          className="min-h-11 px-4 rounded-full bg-brand text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          <span>{dict.consent.approve}</span>
+                        </button>
+                      )}
+                      {grant.status !== "revoked" && (
+                        <button
+                          type="button"
+                          data-testid={`revoke-grant-${grant.caregiverId}`}
+                          onClick={() =>
+                            void patchGrant(grant, { status: "revoked" })
+                          }
+                          className="min-h-11 px-4 rounded-full bg-danger-soft text-danger text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <ShieldOff className="h-4 w-4" />
+                          <span>{dict.consent.revoke}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-sm">
+                    {(
+                      [
+                        ["shareMedicines", dict.consent.medicines],
+                        ["shareMeals", dict.consent.meals],
+                        ["shareGames", dict.consent.games],
+                        ["shareCheckIns", dict.consent.check_ins],
+                        ["shareEmergency", dict.consent.emergency],
+                      ] as const
+                    ).map(([field, label]) => (
+                      <label
+                        key={field}
+                        className="flex items-center gap-2.5 bg-surface rounded-xl border border-border-soft p-3 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={grant[field]}
+                          onChange={(e) =>
+                            void patchGrant(grant, {
+                              [field]: e.target.checked,
+                            })
+                          }
+                          className="h-4 w-4 accent-[#FF5900]"
+                        />
+                        <span className="font-semibold text-ink">{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Bidirectional Pool & Invitation Manager */}
+        <FamilyInviteCard
+          pool={guardianData?.pool ?? null}
+          memberships={guardianData?.memberships ?? []}
+          invitations={guardianData?.pendingInvitations ?? []}
+          userRole="guardian"
+        />
+
+        {/* Emergency & Trusted Call Contacts */}
+        <section className="shongi-card rounded-[20px] p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-serif text-xl font-semibold text-ink">
+              {isBn ? "বিশ্বস্ত জরুরি ও ফোন পরিচিতি" : "Trusted Phone Contacts"}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setAddContactOpen(true)}
+              className="min-h-11 px-4 rounded-full bg-brand text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{dict.connect.addMore}</span>
+            </button>
+          </div>
+
+          {contacts.length === 0 ? (
+            <p className="text-sm text-ink-secondary">
+              {isBn
+                ? "সরাসরি কল করার জন্য একজন বিশ্বস্ত পরিবারের সদস্যের নম্বর যোগ করুন।"
+                : "Add a trusted family phone number for 1-tap calling."}
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {contacts.map((c) => (
+                <div
+                  key={c.id}
+                  className="rounded-2xl bg-canvas border border-border-soft p-3.5 flex items-center justify-between gap-2"
+                >
+                  <a
+                    href={safeTelHref(c.phone) || undefined}
+                    className="flex items-center gap-3 min-w-0 flex-1"
+                  >
+                    <span className="h-11 w-11 rounded-full bg-peach text-brand font-bold flex items-center justify-center shrink-0">
+                      <Phone className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-bold text-base text-ink truncate">
+                        {c.name}
+                      </p>
+                      <p className="text-xs text-ink-secondary truncate">
+                        {c.relationship || "Family"} · {c.phone}
+                      </p>
+                    </div>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteContact(c.id)}
+                    aria-label={`Remove ${c.name}`}
+                    className="min-h-11 min-w-11 rounded-full hover:bg-danger-soft text-ink-muted hover:text-danger flex items-center justify-center cursor-pointer"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
 
-      {/* Contact Quick Call Modal */}
-      <Modal
-        open={Boolean(selectedContact)}
-        onClose={() => setSelectedContact(null)}
-        title={selectedContact?.name ?? ""}
-      >
-        {selectedContact && (
-          <div className="space-y-5">
-            <div className="flex items-center gap-4">
-              <span
-                style={{ backgroundColor: selectedContact.avatarColor }}
-                className="h-18 w-18 rounded-full flex items-center justify-center text-2xl font-bold text-ink"
-              >
-                {selectedContact.initials}
-              </span>
-              <div>
-                <p className="text-xl font-bold text-ink">
-                  {selectedContact.name}
-                </p>
-                <p className="text-base text-ink-secondary">
-                  {selectedContact.relationship}
-                </p>
-                {selectedContact.phone && (
-                  <p className="text-base font-bold text-brand mt-0.5">
-                    {selectedContact.phone}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {safeTelHref(selectedContact.phone) ? (
-              <a
-                href={safeTelHref(selectedContact.phone)}
-                className="w-full min-h-15 rounded-2xl bg-brand text-white text-lg font-bold flex items-center justify-center gap-2.5 hover:bg-brand-hover"
-              >
-                <Phone className="h-6 w-6" />
-                <span>Call {selectedContact.name}</span>
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  notify(`Calling ${selectedContact.name}...`);
-                  setSelectedContact(null);
-                }}
-                className="w-full min-h-15 rounded-2xl bg-brand text-white text-lg font-bold flex items-center justify-center gap-2.5 cursor-pointer"
-              >
-                <Phone className="h-6 w-6" />
-                <span>Call {selectedContact.name}</span>
-              </button>
-            )}
-          </div>
-        )}
-      </Modal>
-
-      {/* Message Thread Modal */}
-      <Modal
-        open={Boolean(liveActiveMessage)}
-        onClose={() => setActiveMessage(null)}
-        title={liveActiveMessage?.senderName ?? "Messages"}
-      >
-        {liveActiveMessage && (
-          <div className="space-y-4">
-            <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
-              {liveActiveMessage.thread.map((item) => (
-                <div
-                  key={item.id}
-                  className={`max-w-[85%] rounded-2xl px-4 py-3 text-base leading-relaxed ${
-                    item.from === "me"
-                      ? "ml-auto bg-brand text-white"
-                      : "bg-canvas border border-border-soft text-ink"
-                  }`}
-                >
-                  <p>{item.text}</p>
-                  <p
-                    className={`text-xs mt-1 ${
-                      item.from === "me" ? "text-white/80" : "text-ink-muted"
-                    }`}
-                  >
-                    {item.time}
-                  </p>
-                </div>
-              ))}
-            </div>
-            <form onSubmit={handleSendReply} className="flex items-center gap-2 pt-2">
-              <input
-                value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
-                placeholder={dict.connect.typeReply}
-                className="flex-1 min-w-0 min-h-13 rounded-2xl bg-canvas border border-border-soft px-4 text-base text-ink"
-              />
-              <button
-                type="submit"
-                className="min-h-13 px-4 sm:px-5 rounded-2xl bg-brand text-white font-bold flex items-center gap-1.5 hover:bg-brand-hover cursor-pointer shrink-0"
-              >
-                <Send className="h-5 w-5 shrink-0" />
-                <span>{dict.connect.sendReply}</span>
-              </button>
-            </form>
-          </div>
-        )}
-      </Modal>
-
-      {/* Add Family Contact Modal */}
       <Modal
         open={addContactOpen}
         onClose={() => setAddContactOpen(false)}
-        title="Add Family Member"
+        title={isBn ? "জরুরি ফোন পরিচিতি যোগ করুন" : "Add Phone Contact"}
       >
-        <form onSubmit={handleAddContact} className="space-y-4">
-          <label className="block space-y-1.5">
-            <span className="text-base font-semibold text-ink">Name</span>
-            <input
-              value={cName}
-              onChange={(e) => setCName(e.target.value)}
-              required
-              placeholder="e.g. Tariq"
-              className="w-full min-h-13 rounded-xl bg-canvas border border-border-soft px-4 text-base text-ink"
-            />
-          </label>
-          <label className="block space-y-1.5">
-            <span className="text-base font-semibold text-ink">
-              Relationship
+        <form onSubmit={(e) => void handleAddContact(e)} className="space-y-4">
+          <label className="block space-y-1">
+            <span className="text-sm font-bold text-ink">
+              {isBn ? "নাম" : "Name"}
             </span>
             <input
-              value={cRelation}
-              onChange={(e) => setCRelation(e.target.value)}
-              placeholder="e.g. Son, Daughter"
-              className="w-full min-h-13 rounded-xl bg-canvas border border-border-soft px-4 text-base text-ink"
+              required
+              value={cName}
+              onChange={(e) => setCName(e.target.value)}
+              className="w-full min-h-12 rounded-2xl bg-canvas border border-border-soft px-4 text-base text-ink"
             />
           </label>
-          <label className="block space-y-1.5">
-            <span className="text-base font-semibold text-ink">Phone</span>
+          <label className="block space-y-1">
+            <span className="text-sm font-bold text-ink">
+              {isBn ? "সম্পর্ক" : "Relationship"}
+            </span>
             <input
+              value={cRel}
+              onChange={(e) => setCRel(e.target.value)}
+              className="w-full min-h-12 rounded-2xl bg-canvas border border-border-soft px-4 text-base text-ink"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-sm font-bold text-ink">
+              {isBn ? "ফোন নম্বর" : "Phone"}
+            </span>
+            <input
+              required
               type="tel"
               value={cPhone}
               onChange={(e) => setCPhone(e.target.value)}
-              placeholder="+880 1700-000000"
-              className="w-full min-h-13 rounded-xl bg-canvas border border-border-soft px-4 text-base text-ink"
+              placeholder="+880 17..."
+              className="w-full min-h-12 rounded-2xl bg-canvas border border-border-soft px-4 text-base text-ink"
             />
           </label>
           <button
             type="submit"
-            className="w-full min-h-14 rounded-2xl bg-brand text-white font-bold text-lg hover:bg-brand-hover cursor-pointer"
+            className="w-full min-h-13 rounded-2xl bg-brand text-white font-bold cursor-pointer"
           >
-            Save Contact
+            {dict.common.save}
           </button>
         </form>
       </Modal>

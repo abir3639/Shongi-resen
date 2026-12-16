@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shongi — Offline</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #FAF6F0;
+        color: #1B2620;
+        font-family: system-ui, -apple-system, sans-serif;
+        padding: 24px;
+      }
+      .card {
+        max-width: 440px;
+        background: #FFFFFF;
+        border: 1px solid #E8E2D8;
+        border-radius: 24px;
+        padding: 28px;
+        text-align: center;
+        box-shadow: 0 4px 16px rgba(27, 38, 32, 0.06);
+      }
+      h1 { font-size: 1.5rem; margin: 0 0 8px; }
+      p { color: #425249; line-height: 1.6; margin: 0 0 20px; }
+      .actions { display: flex; flex-direction: column; gap: 12px; }
+      a, button {
+        min-height: 48px;
+        border-radius: 999px;
+        font-weight: 700;
+        font-size: 1rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        text-decoration: none;
+        cursor: pointer;
+        border: none;
+      }
+      .sos { background: #C62828; color: #FFFFFF; }
+      .retry { background: #385A47; color: #FFFFFF; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>You are currently offline</h1>
+      <p>
+        সংযোগ বিচ্ছিন্ন আছে। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করুন। জরুরি প্রয়োজনে সরাসরি কল করতে পারেন।
+      </p>
+      <div class="actions">
+        <a class="sos" href="tel:999">Call 999 · Emergency</a>
+        <button class="retry" type="button" onclick="window.location.reload()">
+          Retry · পুনরায় চেষ্টা করুন
+        </button>
+      </div>
+    </main>
+  </body>
+</html>
