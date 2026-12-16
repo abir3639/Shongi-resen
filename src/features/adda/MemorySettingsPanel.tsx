@@ -128,7 +128,7 @@ export function MemorySettingsPanel({
     <div className="space-y-6" data-testid="adda-memory-settings">
       {/* 1. Choose Companion & Preferred Form of Address */}
       <section className={`${styles.paperSurface} rounded-[28px] p-5 sm:p-6 space-y-4`}>
-        <h2 className={`${styles.headingSerif} text-2xl font-bold text-[#243B30]`}>
+        <h2 className={`${styles.headingSerif} text-2xl font-bold text-[#191919]`}>
           {isBn ? "বারান্দার সঙ্গী ও সম্বোধন" : "Companion & How Shongi Greets You"}
         </h2>
 
@@ -150,7 +150,7 @@ export function MemorySettingsPanel({
                 ? "যে নামে ডাকলে ভালো লাগে (যেমন: রহিমা খালা বা দাদু)"
                 : "Preferred name or form of address (e.g. Rahima Khala)"
             }
-            className="flex-1 min-h-12 rounded-2xl bg-white border border-[#E2D5BE] px-4 text-base text-[#243B30]"
+            className="flex-1 min-h-12 rounded-2xl bg-white border border-[#EFE3D6] px-4 text-base text-[#191919]"
           />
           <button
             type="submit"
@@ -166,16 +166,16 @@ export function MemorySettingsPanel({
       <section className={`${styles.verandaCard} rounded-[28px] p-5 sm:p-6 space-y-5`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <h2 className={`${styles.headingSerif} text-2xl font-bold text-[#243B30] flex items-center gap-2`}>
-              <Brain className="h-6 w-6 text-[#C65D36]" />
+            <h2 className={`${styles.headingSerif} text-2xl font-bold text-[#191919] flex items-center gap-2`}>
+              <Brain className="h-6 w-6 text-[#FF5900]" />
               <span>
                 {isBn
                   ? "সঙ্গী আমার সম্পর্কে যা মনে রেখেছে"
                   : "What Shongi remembers about me"}
               </span>
             </h2>
-            <p className="text-sm sm:text-base text-[#536451] flex items-center gap-1.5">
-              <Lock className="h-4 w-4 text-[#285943] shrink-0" />
+            <p className="text-sm sm:text-base text-[#626262] flex items-center gap-1.5">
+              <Lock className="h-4 w-4 text-[#FF5900] shrink-0" />
               <span>
                 {isBn
                   ? "এগুলো সম্পূর্ণ ব্যক্তিগত — আপনার অনুমতি ছাড়া পরিবারের কেউ দেখতে পায় না।"
@@ -196,8 +196,8 @@ export function MemorySettingsPanel({
             }
             className={`min-h-12 px-4 rounded-2xl border-2 text-sm font-bold inline-flex items-center gap-2 cursor-pointer ${
               prefs.memoryConsentEnabled
-                ? "bg-[#DCE9D8] border-[#285943] text-[#243B30]"
-                : "bg-[#FFF8ED] border-[#E2D5BE] text-[#536451]"
+                ? "bg-[#FFF1E6] border-[#FF5900] text-[#191919]"
+                : "bg-[#FFF7F0] border-[#EFE3D6] text-[#626262]"
             }`}
           >
             <span>
@@ -215,7 +215,7 @@ export function MemorySettingsPanel({
         {statusMsg && (
           <p
             role="status"
-            className="rounded-2xl bg-[#DCE9D8] px-4 py-2.5 text-sm font-bold text-[#243B30]"
+            className="rounded-2xl bg-[#FFF1E6] px-4 py-2.5 text-sm font-bold text-[#191919]"
           >
             {statusMsg}
           </p>
@@ -224,9 +224,9 @@ export function MemorySettingsPanel({
         {/* Add Memory Manually */}
         <form
           onSubmit={(e) => void handleAddMemory(e)}
-          className="rounded-[20px] bg-[#FFF8ED] border border-[#E7DCC8] p-4 space-y-3"
+          className="rounded-[20px] bg-[#FFF7F0] border border-[#EFE3D6] p-4 space-y-3"
         >
-          <p className="text-sm font-bold text-[#243B30]">
+          <p className="text-sm font-bold text-[#191919]">
             {isBn
               ? "সঙ্গীকে নতুন কিছু মনে রাখতে বলুন (যেমন: প্রিয় ফুল বা আগামীকালের কোনো অনুষ্ঠান)"
               : "Add something you want Shongi to remember"}
@@ -238,7 +238,7 @@ export function MemorySettingsPanel({
                 setNewCategory(e.target.value as CompanionMemoryCategory)
               }
               aria-label="Memory category"
-              className="min-h-12 rounded-xl bg-white border border-[#E2D5BE] px-3 text-sm font-semibold text-[#243B30]"
+              className="min-h-12 rounded-xl bg-white border border-[#EFE3D6] px-3 text-sm font-semibold text-[#191919]"
             >
               {(Object.keys(CATEGORY_LABELS) as CompanionMemoryCategory[]).map(
                 (cat) => (
@@ -257,17 +257,17 @@ export function MemorySettingsPanel({
                   ? "যেমন: আমার নাতনির কাল পরীক্ষা"
                   : "e.g. My granddaughter has her exam tomorrow"
               }
-              className="sm:col-span-2 min-h-12 rounded-xl bg-white border border-[#E2D5BE] px-3.5 text-base text-[#243B30]"
+              className="sm:col-span-2 min-h-12 rounded-xl bg-white border border-[#EFE3D6] px-3.5 text-base text-[#191919]"
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#536451]">
+            <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#626262]">
               <span>{isBn ? "খোঁজ নেওয়ার তারিখ (ঐচ্ছিক):" : "Follow-up date (optional):"}</span>
               <input
                 type="date"
                 value={newFollowUpDate}
                 onChange={(e) => setNewFollowUpDate(e.target.value)}
-                className="min-h-10 rounded-xl bg-white border border-[#E2D5BE] px-2.5 text-sm text-[#243B30]"
+                className="min-h-10 rounded-xl bg-white border border-[#EFE3D6] px-2.5 text-sm text-[#191919]"
               />
             </label>
             <button
@@ -284,7 +284,7 @@ export function MemorySettingsPanel({
 
         {/* Saved Memories List */}
         {hub.memories.length === 0 ? (
-          <p className="text-base text-[#536451] py-3">
+          <p className="text-base text-[#626262] py-3">
             {isBn
               ? "সঙ্গী এখনো কিছু মনে রাখেনি। উপরে অনুমতি চালু করলে অথবা নিজ হাতে যোগ করলে এখানে দেখতে পাবেন।"
               : "No memories saved yet. Enable consent above or add a note anytime."}
@@ -295,17 +295,17 @@ export function MemorySettingsPanel({
               <div
                 key={mem.id}
                 data-testid={`memory-row-${mem.id}`}
-                className="rounded-[18px] bg-[#FFFDF7] border border-[#E7DCC8] p-4 flex flex-wrap items-start justify-between gap-3"
+                className="rounded-[18px] bg-white border border-[#EFE3D6] p-4 flex flex-wrap items-start justify-between gap-3"
               >
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded-full bg-[#DCE9D8] px-2.5 py-0.5 text-xs font-bold text-[#243B30]">
+                    <span className="rounded-full bg-[#FFF1E6] px-2.5 py-0.5 text-xs font-bold text-[#191919]">
                       {isBn
                         ? CATEGORY_LABELS[mem.category].bn
                         : CATEGORY_LABELS[mem.category].en}
                     </span>
                     {mem.followUpDate && (
-                      <span className="rounded-full bg-[#FFF3DF] border border-[#E9B65B] px-2.5 py-0.5 text-xs font-bold text-[#73533E]">
+                      <span className="rounded-full bg-[#FFF3E8] border border-[#FFBB82] px-2.5 py-0.5 text-xs font-bold text-[#C84400]">
                         {mem.followUpDate}
                       </span>
                     )}
@@ -318,7 +318,7 @@ export function MemorySettingsPanel({
                             confirmedByUser: true,
                           })
                         }
-                        className="rounded-full bg-[#285943] text-white px-2.5 py-0.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                        className="rounded-full bg-[#FF5900] text-white px-2.5 py-0.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Check className="h-3 w-3" />
                         <span>{isBn ? "নিশ্চিত করুন" : "Confirm"}</span>
@@ -331,18 +331,18 @@ export function MemorySettingsPanel({
                       <input
                         value={editingText}
                         onChange={(e) => setEditingText(e.target.value)}
-                        className="flex-1 min-h-10 rounded-xl bg-white border border-[#285943] px-3 text-base"
+                        className="flex-1 min-h-10 rounded-xl bg-white border border-[#FF5900] px-3 text-base"
                       />
                       <button
                         type="button"
                         onClick={() => void handleSaveEdit(mem)}
-                        className="min-h-10 px-4 rounded-xl bg-[#285943] text-white text-xs font-bold cursor-pointer"
+                        className="min-h-10 px-4 rounded-xl bg-[#FF5900] text-white text-xs font-bold cursor-pointer"
                       >
                         {isBn ? "সংরক্ষণ" : "Save"}
                       </button>
                     </div>
                   ) : (
-                    <p className="text-base font-medium text-[#243B30]">
+                    <p className="text-base font-medium text-[#191919]">
                       {mem.summaryText}
                     </p>
                   )}
@@ -356,7 +356,7 @@ export function MemorySettingsPanel({
                       setEditingId(mem.id);
                       setEditingText(mem.summaryText);
                     }}
-                    className="min-h-11 min-w-11 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] text-[#243B30] flex items-center justify-center cursor-pointer"
+                    className="min-h-11 min-w-11 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] text-[#191919] flex items-center justify-center cursor-pointer"
                   >
                     <Edit3 className="h-4 w-4" />
                   </button>

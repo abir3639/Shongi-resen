@@ -128,12 +128,12 @@ export function AddaHome() {
   return (
     <AppShell>
       <div className={`${styles.addaRoot} space-y-5`}>
-        {/* Clean Internal Adda Navigation (4 primary spaces + Veranda + quick utility pills) */}
+        {/* Clean Internal Adda Navigation — Shongi White + Orange Active Rail */}
         <nav
           aria-label={isBn ? "আড্ডার বিভাগ" : "Adda sections"}
-          className="rounded-[24px] bg-[#FFFDF7] border border-[#E7DCC8] p-2.5 shadow-xs space-y-2.5"
+          className="rounded-[24px] bg-white border border-[#EAEAEA] p-2.5 shadow-[0_6px_22px_rgba(25,25,25,0.04)] space-y-2.5"
         >
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 p-1 rounded-[18px] bg-[#F7F5F2]">
             {primaryTabs.map(({ id, bn, en, icon: Icon }) => {
               const active = activeSection === id;
               return (
@@ -142,10 +142,10 @@ export function AddaHome() {
                   type="button"
                   onClick={() => navigateSection(id)}
                   aria-current={active ? "page" : undefined}
-                  className={`min-h-[48px] px-4 rounded-2xl text-[16px] sm:text-[17px] font-semibold inline-flex items-center gap-2 transition-colors ${
+                  className={`min-h-[46px] px-4 rounded-[14px] text-[16px] sm:text-[17px] font-semibold inline-flex items-center gap-2 transition-all cursor-pointer ${
                     active
-                      ? "bg-[#285943] text-[#FFF8ED] shadow-xs"
-                      : "bg-[#FFF8ED] text-[#243B30] hover:bg-[#EFE6D4]"
+                      ? "bg-white text-[#FF5900] shadow-[0_4px_14px_rgba(255,89,0,0.14)] ring-1 ring-[#FFE0C8]"
+                      : "text-[#4D4D4D] hover:text-[#191919] hover:bg-white/70"
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -155,20 +155,20 @@ export function AddaHome() {
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#EFE5D3]">
+          <div className="flex flex-wrap items-center gap-2 pt-1.5 px-1 border-t border-[#F2ECE6]">
             <button
               type="button"
               onClick={() => navigateSection("letters")}
-              className={`min-h-[42px] px-3.5 rounded-full text-[14px] font-semibold inline-flex items-center gap-1.5 border ${
+              className={`min-h-[42px] px-3.5 rounded-full text-[14px] font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                 activeSection === "letters"
-                  ? "bg-[#C65D36] text-[#FFFDF7] border-[#C65D36]"
-                  : "bg-[#FFF8ED] text-[#243B30] border-[#E7DCC8] hover:border-[#C65D36]"
+                  ? "bg-gradient-to-r from-[#FF8A42] to-[#FF5900] text-white border-[#FF5900] shadow-xs"
+                  : "bg-[#FFF7F0] text-[#191919] border-[#F2DEC9] hover:border-[#FF8A42]"
               }`}
             >
-              <Mail className="w-4 h-4" />
+              <Mail className={`w-4 h-4 ${activeSection === "letters" ? "text-white" : "text-[#FF5900]"}`} />
               <span>{isBn ? "আজকের চিঠি" : "Letters"}</span>
               {hub && hub.unreadLettersCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-[#E9B65B] text-[#243B30] text-[12px] font-bold">
+                <span className="px-2 py-0.5 rounded-full bg-white text-[#FF5900] text-[12px] font-bold">
                   {hub.unreadLettersCount}
                 </span>
               )}
@@ -177,23 +177,23 @@ export function AddaHome() {
             <button
               type="button"
               onClick={() => navigateSection("garden")}
-              className={`min-h-[42px] px-3.5 rounded-full text-[14px] font-semibold inline-flex items-center gap-1.5 border ${
+              className={`min-h-[42px] px-3.5 rounded-full text-[14px] font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                 activeSection === "garden"
-                  ? "bg-[#285943] text-[#FFF8ED] border-[#285943]"
-                  : "bg-[#FFF8ED] text-[#243B30] border-[#E7DCC8] hover:border-[#285943]"
+                  ? "bg-gradient-to-r from-[#FF8A42] to-[#FF5900] text-white border-[#FF5900] shadow-xs"
+                  : "bg-[#FFF7F0] text-[#191919] border-[#F2DEC9] hover:border-[#FF8A42]"
               }`}
             >
-              <Flower2 className="w-4 h-4 text-[#285943]" />
+              <Flower2 className={`w-4 h-4 ${activeSection === "garden" ? "text-white" : "text-[#FF5900]"}`} />
               <span>{isBn ? "আমাদের বাগান" : "Family Garden"}</span>
             </button>
 
             <button
               type="button"
               onClick={() => navigateSection("memory-settings")}
-              className={`min-h-[42px] px-3.5 rounded-full text-[14px] font-semibold inline-flex items-center gap-1.5 border ${
+              className={`min-h-[42px] px-3.5 rounded-full text-[14px] font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                 activeSection === "memory-settings"
-                  ? "bg-[#73533E] text-[#FFF8ED] border-[#73533E]"
-                  : "bg-[#FFF8ED] text-[#536451] border-[#E7DCC8] hover:border-[#73533E]"
+                  ? "bg-[#191919] text-white border-[#191919]"
+                  : "bg-[#F7F5F2] text-[#626262] border-[#EAEAEA] hover:border-[#FF8A42] hover:text-[#191919]"
               }`}
             >
               <Settings2 className="w-4 h-4" />

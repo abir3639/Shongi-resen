@@ -266,10 +266,10 @@ export function FamilyMemoryAlbumPanel({
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs sm:text-sm font-bold text-[#C65D36]">
+          <p className="text-xs sm:text-sm font-bold text-[#FF5900]">
             {isBn ? "স্মৃতির অ্যালবাম" : "Family Memory Lane"}
           </p>
-          <h2 className={`${styles.headingSerif} text-2xl sm:text-3xl font-bold text-[#243B30]`}>
+          <h2 className={`${styles.headingSerif} text-2xl sm:text-3xl font-bold text-[#191919]`}>
             {isBn ? "পরিবারের ছবি ও কণ্ঠের গল্প" : "Family Photographs & Voice Stories"}
           </h2>
         </div>
@@ -279,9 +279,9 @@ export function FamilyMemoryAlbumPanel({
             <button
               type="button"
               onClick={() => setShowNewAlbum((v) => !v)}
-              className="min-h-12 px-4 rounded-2xl bg-white border border-[#E2D5BE] text-sm font-bold text-[#243B30] inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-12 px-4 rounded-2xl bg-white border border-[#EFE3D6] text-sm font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <FolderPlus className="h-4 w-4 text-[#285943]" />
+              <FolderPlus className="h-4 w-4 text-[#FF5900]" />
               <span>{isBn ? "নতুন অ্যালবাম" : "New Album"}</span>
             </button>
           )}
@@ -308,8 +308,8 @@ export function FamilyMemoryAlbumPanel({
             }}
             className={`min-h-10 px-4 rounded-full text-sm font-bold cursor-pointer border ${
               selectedAlbumId === "all"
-                ? "bg-[#285943] text-[#FFF8ED] border-[#285943]"
-                : "bg-white text-[#243B30] border-[#E2D5BE]"
+                ? "bg-[#FF5900] text-white border-[#FF5900]"
+                : "bg-white text-[#191919] border-[#EFE3D6]"
             }`}
           >
             {isBn ? `সব ছবি (${hub.photos.length})` : `All Photos (${hub.photos.length})`}
@@ -324,8 +324,8 @@ export function FamilyMemoryAlbumPanel({
               }}
               className={`min-h-10 px-4 rounded-full text-sm font-bold cursor-pointer border ${
                 selectedAlbumId === alb.id
-                  ? "bg-[#285943] text-[#FFF8ED] border-[#285943]"
-                  : "bg-white text-[#243B30] border-[#E2D5BE]"
+                  ? "bg-[#FF5900] text-white border-[#FF5900]"
+                  : "bg-white text-[#191919] border-[#EFE3D6]"
               }`}
             >
               {alb.title} ({alb.photoCount})
@@ -338,7 +338,7 @@ export function FamilyMemoryAlbumPanel({
       {showNewAlbum && (
         <form
           onSubmit={(e) => void handleSubmitAlbum(e)}
-          className="rounded-[20px] bg-white border border-[#E2D5BE] p-4 flex flex-wrap gap-2.5"
+          className="rounded-[20px] bg-white border border-[#EFE3D6] p-4 flex flex-wrap gap-2.5"
         >
           <input
             value={albumTitle}
@@ -347,7 +347,7 @@ export function FamilyMemoryAlbumPanel({
             placeholder={
               isBn ? "অ্যালবামের নাম (যেমন: ঈদ ২০২৬)" : "Album title (e.g. Eid 2026)"
             }
-            className="flex-1 min-h-12 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] px-4 text-base"
+            className="flex-1 min-h-12 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] px-4 text-base"
           />
           <button
             type="submit"
@@ -363,13 +363,13 @@ export function FamilyMemoryAlbumPanel({
       {showUpload && (
         <form
           onSubmit={(e) => void handleSubmitPhoto(e)}
-          className="rounded-[22px] bg-white border border-[#E2D5BE] p-4 sm:p-5 space-y-3.5"
+          className="rounded-[22px] bg-white border border-[#EFE3D6] p-4 sm:p-5 space-y-3.5"
         >
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="min-h-12 px-4 rounded-2xl bg-[#FFF3DF] border border-[#E9B65B] text-sm font-bold text-[#73533E] inline-flex items-center gap-2 cursor-pointer"
+              className="min-h-12 px-4 rounded-2xl bg-[#FFF3E8] border border-[#FFBB82] text-sm font-bold text-[#C84400] inline-flex items-center gap-2 cursor-pointer"
             >
               <ImageIcon className="h-4 w-4" />
               <span>{isBn ? "ছবি বেছে নিন" : "Choose photograph"}</span>
@@ -387,7 +387,7 @@ export function FamilyMemoryAlbumPanel({
               <img
                 src={photoDataUrl}
                 alt="Preview"
-                className="h-16 w-16 rounded-xl object-cover border border-[#E2D5BE]"
+                className="h-16 w-16 rounded-xl object-cover border border-[#EFE3D6]"
               />
             )}
           </div>
@@ -401,13 +401,13 @@ export function FamilyMemoryAlbumPanel({
                   ? "ছবির বিবরণ (যেমন: গ্রামের বাড়ির বারান্দায় বিকেল)"
                   : "Caption (e.g. Afternoon tea on the veranda)"
               }
-              className="min-h-12 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] px-3.5 text-base"
+              className="min-h-12 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] px-3.5 text-base"
             />
             <input
               value={photoLocation}
               onChange={(e) => setPhotoLocation(e.target.value)}
               placeholder={isBn ? "স্থান (ঐচ্ছিক)" : "Location (optional)"}
-              className="min-h-12 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] px-3.5 text-base"
+              className="min-h-12 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] px-3.5 text-base"
             />
             <input
               value={photoPeople}
@@ -417,13 +417,13 @@ export function FamilyMemoryAlbumPanel({
                   ? "ছবিতে কারা আছেন (কমা দিয়ে লিখুন)"
                   : "People in photo (comma-separated, manual)"
               }
-              className="min-h-12 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] px-3.5 text-base"
+              className="min-h-12 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] px-3.5 text-base"
             />
             <input
               type="date"
               value={photoDate}
               onChange={(e) => setPhotoDate(e.target.value)}
-              className="min-h-12 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] px-3.5 text-base"
+              className="min-h-12 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] px-3.5 text-base"
             />
           </div>
 
@@ -433,7 +433,7 @@ export function FamilyMemoryAlbumPanel({
                 <select
                   value={photoAlbumId}
                   onChange={(e) => setPhotoAlbumId(e.target.value)}
-                  className="min-h-11 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] px-3 text-sm font-semibold"
+                  className="min-h-11 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] px-3 text-sm font-semibold"
                 >
                   <option value="">{isBn ? "কোনো অ্যালবাম নয়" : "No album"}</option>
                   {hub.albums.map((a) => (
@@ -448,7 +448,7 @@ export function FamilyMemoryAlbumPanel({
                 onChange={(e) =>
                   setPhotoScope(e.target.value as "family" | "private")
                 }
-                className="min-h-11 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] px-3 text-sm font-semibold"
+                className="min-h-11 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] px-3 text-sm font-semibold"
               >
                 <option value="family">
                   {isBn ? "পরিবারের সবার সাথে শেয়ার" : "Share with family"}
@@ -476,21 +476,21 @@ export function FamilyMemoryAlbumPanel({
         </p>
       )}
       {storyMsg && (
-        <p role="status" className="rounded-2xl bg-[#DCE9D8] px-4 py-3 text-sm font-bold text-[#243B30]">
+        <p role="status" className="rounded-2xl bg-[#FFF1E6] px-4 py-3 text-sm font-bold text-[#191919]">
           {storyMsg}
         </p>
       )}
 
       {/* Empty State */}
       {!activePhoto ? (
-        <div className="rounded-[24px] bg-white border border-[#E7DCC8] p-8 text-center space-y-3">
-          <ImageIcon className="h-10 w-10 text-[#C65D36] mx-auto" />
-          <p className={`${styles.headingSerif} text-xl font-bold text-[#243B30]`}>
+        <div className="rounded-[24px] bg-white border border-[#EFE3D6] p-8 text-center space-y-3">
+          <ImageIcon className="h-10 w-10 text-[#FF5900] mx-auto" />
+          <p className={`${styles.headingSerif} text-xl font-bold text-[#191919]`}>
             {isBn
               ? "এখনো কোনো ছবি যোগ করা হয়নি।"
               : "No family photographs added yet."}
           </p>
-          <p className="text-base text-[#536451]">
+          <p className="text-base text-[#626262]">
             {isBn
               ? "পরিবারের কেউ ছবি পাঠালে এখানে দেখতে পাবেন এবং আপনার কণ্ঠে স্মৃতির গল্প রেকর্ড করতে পারবেন।"
               : "When family shares photographs—or when you add one—you can view them large and record your voice stories here."}
@@ -500,7 +500,7 @@ export function FamilyMemoryAlbumPanel({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Large Digital Photo Frame + Zoom + Prev/Next */}
           <div className="lg:col-span-7 space-y-3">
-            <div className="rounded-[24px] bg-[#1E2B24] border-4 border-[#E7DCC8] overflow-hidden shadow-md">
+            <div className="rounded-[24px] bg-[#1E2B24] border-4 border-[#EFE3D6] overflow-hidden shadow-md">
               <div className="overflow-auto max-h-[440px] flex items-center justify-center bg-[#18241E]">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
@@ -510,7 +510,7 @@ export function FamilyMemoryAlbumPanel({
                   className="max-w-none transition-all duration-200 object-contain"
                 />
               </div>
-              <div className="bg-[#FFFDF7] px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E7DCC8]">
+              <div className="bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EFE3D6]">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -520,7 +520,7 @@ export function FamilyMemoryAlbumPanel({
                         i === 0 ? filteredPhotos.length - 1 : i - 1
                       )
                     }
-                    className="min-h-12 px-4 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] font-bold text-sm text-[#243B30] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                    className="min-h-12 px-4 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] font-bold text-sm text-[#191919] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
                   >
                     <ChevronLeft className="h-5 w-5" />
                     <span>{isBn ? "আগের ছবি" : "Previous"}</span>
@@ -531,7 +531,7 @@ export function FamilyMemoryAlbumPanel({
                     onClick={() =>
                       setActiveIndex((i) => (i + 1) % filteredPhotos.length)
                     }
-                    className="min-h-12 px-4 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] font-bold text-sm text-[#243B30] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                    className="min-h-12 px-4 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] font-bold text-sm text-[#191919] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
                   >
                     <span>{isBn ? "পরের ছবি" : "Next"}</span>
                     <ChevronRight className="h-5 w-5" />
@@ -543,7 +543,7 @@ export function FamilyMemoryAlbumPanel({
                     type="button"
                     aria-label="Zoom out"
                     onClick={() => setZoom((z) => Math.max(1, Number((z - 0.25).toFixed(2))))}
-                    className="min-h-11 min-w-11 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] flex items-center justify-center cursor-pointer"
+                    className="min-h-11 min-w-11 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] flex items-center justify-center cursor-pointer"
                   >
                     <ZoomOut className="h-4 w-4" />
                   </button>
@@ -551,7 +551,7 @@ export function FamilyMemoryAlbumPanel({
                     type="button"
                     aria-label="Zoom in"
                     onClick={() => setZoom((z) => Math.min(2.25, Number((z + 0.25).toFixed(2))))}
-                    className="min-h-11 min-w-11 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] flex items-center justify-center cursor-pointer"
+                    className="min-h-11 min-w-11 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] flex items-center justify-center cursor-pointer"
                   >
                     <ZoomIn className="h-4 w-4" />
                   </button>
@@ -571,7 +571,7 @@ export function FamilyMemoryAlbumPanel({
                       setZoom(1);
                     }}
                     className={`h-16 w-16 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer ${
-                      idx === safeIdx ? "border-[#C65D36]" : "border-transparent opacity-75"
+                      idx === safeIdx ? "border-[#FF5900]" : "border-transparent opacity-75"
                     }`}
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -588,19 +588,19 @@ export function FamilyMemoryAlbumPanel({
 
           {/* Right Panel: Prompt + Voice Story Recorder + Saved Stories */}
           <div className="lg:col-span-5 space-y-4">
-            <div className="rounded-[24px] bg-white border border-[#E7DCC8] p-5 space-y-3">
-              <p className="text-sm font-bold text-[#C65D36]">
+            <div className="rounded-[24px] bg-white border border-[#EFE3D6] p-5 space-y-3">
+              <p className="text-sm font-bold text-[#FF5900]">
                 {isBn
                   ? `এই ছবিটা ${activePhoto.uploaderName} পাঠিয়েছেন।`
                   : `Shared by ${activePhoto.uploaderName}`}
               </p>
-              <h3 className={`${styles.headingSerif} text-xl font-bold text-[#243B30]`}>
+              <h3 className={`${styles.headingSerif} text-xl font-bold text-[#191919]`}>
                 {activePhoto.caption ||
                   (isBn
                     ? "এই দিনের কোনো গল্প মনে পড়ে?"
                     : "Do you remember a story from this day?")}
               </h3>
-              <div className="flex flex-wrap gap-2 text-xs text-[#536451]">
+              <div className="flex flex-wrap gap-2 text-xs text-[#626262]">
                 <span>{activePhoto.capturedDate}</span>
                 {activePhoto.locationLabel && (
                   <span className="inline-flex items-center gap-1">
@@ -623,9 +623,9 @@ export function FamilyMemoryAlbumPanel({
                     onClick={() =>
                       speakWarmFemaleVoice(activePhoto.caption, { lang })
                     }
-                    className="min-h-11 px-4 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] text-sm font-bold text-[#243B30] inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-11 px-4 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] text-sm font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Volume2 className="h-4 w-4 text-[#C65D36]" />
+                    <Volume2 className="h-4 w-4 text-[#FF5900]" />
                     <span>{isBn ? "বিবরণ শুনুন" : "Read caption aloud"}</span>
                   </button>
                 )}
@@ -640,8 +640,8 @@ export function FamilyMemoryAlbumPanel({
             </div>
 
             {/* Record Parent Voice Story Card */}
-            <div className="rounded-[24px] bg-[#FFF8ED] border-2 border-[#E9B65B] p-5 space-y-3.5">
-              <h4 className={`${styles.headingSerif} text-lg font-bold text-[#243B30]`}>
+            <div className="rounded-[24px] bg-[#FFF7F0] border-2 border-[#FFBB82] p-5 space-y-3.5">
+              <h4 className={`${styles.headingSerif} text-lg font-bold text-[#191919]`}>
                 {isBn
                   ? "এই দিনের কোনো গল্প মনে পড়ে?"
                   : "Record your memory about this photograph"}
@@ -688,9 +688,9 @@ export function FamilyMemoryAlbumPanel({
                         ? "ছোট্ট নোট (ঐচ্ছিক)"
                         : "Optional short title for this story"
                     }
-                    className="w-full min-h-11 rounded-xl bg-white border border-[#E2D5BE] px-3 text-sm"
+                    className="w-full min-h-11 rounded-xl bg-white border border-[#EFE3D6] px-3 text-sm"
                   />
-                  <p className="font-bold text-base text-[#243B30]">
+                  <p className="font-bold text-base text-[#191919]">
                     {isBn
                       ? "এই গল্পটা কি পরিবারের সাথে শেয়ার করতে চান?"
                       : "Would you like to share this story with your family?"}
@@ -709,9 +709,9 @@ export function FamilyMemoryAlbumPanel({
                       type="button"
                       disabled={savingStory}
                       onClick={() => void commitStory(false)}
-                      className="min-h-12 rounded-xl bg-white border border-[#E2D5BE] text-sm font-bold text-[#243B30] inline-flex items-center justify-center gap-2 cursor-pointer"
+                      className="min-h-12 rounded-xl bg-white border border-[#EFE3D6] text-sm font-bold text-[#191919] inline-flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      <Lock className="h-4 w-4 text-[#285943]" />
+                      <Lock className="h-4 w-4 text-[#FF5900]" />
                       <span>{isBn ? "শুধু আমার কাছে রাখুন" : "Keep private for me"}</span>
                     </button>
                     <button
@@ -720,7 +720,7 @@ export function FamilyMemoryAlbumPanel({
                         setDraftAudioUrl(null);
                         void startStoryRecording();
                       }}
-                      className="min-h-11 rounded-xl bg-[#FFFDF7] border border-[#E2D5BE] text-sm font-semibold text-[#536451] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="min-h-11 rounded-xl bg-white border border-[#EFE3D6] text-sm font-semibold text-[#626262] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <RotateCcw className="h-4 w-4" />
                       <span>{isBn ? "আবার রেকর্ড করি" : "Record again"}</span>
@@ -732,26 +732,26 @@ export function FamilyMemoryAlbumPanel({
 
             {/* Recorded Voice Stories on This Photo */}
             {activePhoto.stories.length > 0 && (
-              <div className="rounded-[24px] bg-white border border-[#E7DCC8] p-4 space-y-3">
-                <h4 className="font-bold text-base text-[#243B30]">
+              <div className="rounded-[24px] bg-white border border-[#EFE3D6] p-4 space-y-3">
+                <h4 className="font-bold text-base text-[#191919]">
                   {isBn ? "এই ছবির রেকর্ড করা গল্প" : "Recorded Voice Stories"}
                 </h4>
                 {activePhoto.stories.map((st) => (
                   <div
                     key={st.id}
                     data-testid={`voice-story-${st.id}`}
-                    className="rounded-2xl bg-[#FFF8ED] border border-[#E7DCC8] p-3 space-y-2"
+                    className="rounded-2xl bg-[#FFF7F0] border border-[#EFE3D6] p-3 space-y-2"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <p className="font-bold text-sm text-[#243B30]">
+                        <p className="font-bold text-sm text-[#191919]">
                           {st.authorName}{" "}
-                          <span className="text-xs font-semibold text-[#536451]">
+                          <span className="text-xs font-semibold text-[#626262]">
                             · {st.sharedWithFamily ? (isBn ? "শেয়ারকৃত" : "Shared") : isBn ? "ব্যক্তিগত" : "Private"}
                           </span>
                         </p>
                         {st.transcriptNote && (
-                          <p className="text-xs text-[#536451]">{st.transcriptNote}</p>
+                          <p className="text-xs text-[#626262]">{st.transcriptNote}</p>
                         )}
                       </div>
                       {st.authorId === hub.viewerId && (
@@ -759,7 +759,7 @@ export function FamilyMemoryAlbumPanel({
                           type="button"
                           aria-label="Delete story"
                           onClick={() => void onDeleteVoiceStory(st.id)}
-                          className="min-h-9 min-w-9 rounded-lg bg-white border border-[#E2D5BE] text-[#A53520] flex items-center justify-center cursor-pointer"
+                          className="min-h-9 min-w-9 rounded-lg bg-white border border-[#EFE3D6] text-[#A53520] flex items-center justify-center cursor-pointer"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>

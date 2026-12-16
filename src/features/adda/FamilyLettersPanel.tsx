@@ -273,10 +273,10 @@ export function FamilyLettersPanel({
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs sm:text-sm font-bold text-[#C65D36]">
+          <p className="text-xs sm:text-sm font-bold text-[#FF5900]">
             {isBn ? "আজকের চিঠি" : "A Letter From Home"}
           </p>
-          <h2 className={`${styles.headingSerif} text-2xl sm:text-3xl font-bold text-[#243B30]`}>
+          <h2 className={`${styles.headingSerif} text-2xl sm:text-3xl font-bold text-[#191919]`}>
             {isBn ? "পরিবারের চিঠি ও ভালোবাসার বার্তা" : "Family Letters & Voice Notes"}
           </h2>
         </div>
@@ -285,7 +285,7 @@ export function FamilyLettersPanel({
           <button
             type="button"
             onClick={() => setShowArchived((v) => !v)}
-            className="min-h-11 px-4 rounded-2xl bg-white border border-[#E2D5BE] text-sm font-bold text-[#536451] inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-11 px-4 rounded-2xl bg-white border border-[#EFE3D6] text-sm font-bold text-[#626262] inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Archive className="h-4 w-4" />
             <span>
@@ -316,7 +316,7 @@ export function FamilyLettersPanel({
       {feedback && (
         <p
           role="status"
-          className="rounded-2xl bg-[#DCE9D8] px-4 py-3 text-sm font-bold text-[#243B30]"
+          className="rounded-2xl bg-[#FFF1E6] px-4 py-3 text-sm font-bold text-[#191919]"
         >
           {feedback}
         </p>
@@ -329,7 +329,7 @@ export function FamilyLettersPanel({
           className={`${PAPER_CLASS[paperStyle]} rounded-[26px] p-5 space-y-4`}
         >
           <div className="flex items-center justify-between gap-2">
-            <h3 className={`${styles.headingSerif} text-xl font-bold text-[#243B30]`}>
+            <h3 className={`${styles.headingSerif} text-xl font-bold text-[#191919]`}>
               {isBn ? "নতুন চিঠি লিখুন" : "Compose a Family Letter"}
             </h3>
             <button
@@ -343,7 +343,7 @@ export function FamilyLettersPanel({
           </div>
 
           {otherFamily.length === 0 ? (
-            <p className="text-sm text-[#536451]">
+            <p className="text-sm text-[#626262]">
               {isBn
                 ? "চিঠি পাঠাতে আগে ফ্যামিলি পুলে যুক্ত হোন।"
                 : "Connect to a family member in your Family Pool first."}
@@ -351,12 +351,12 @@ export function FamilyLettersPanel({
           ) : (
             <>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="space-y-1 text-xs font-bold text-[#536451]">
+                <label className="space-y-1 text-xs font-bold text-[#626262]">
                   <span>{isBn ? "যাঁকে পাঠাচ্ছেন" : "To"}</span>
                   <select
                     value={recipientId || otherFamily[0]?.id}
                     onChange={(e) => setRecipientId(e.target.value)}
-                    className="w-full min-h-11 rounded-xl bg-white border border-[#E2D5BE] px-3 text-sm font-bold text-[#243B30]"
+                    className="w-full min-h-11 rounded-xl bg-white border border-[#EFE3D6] px-3 text-sm font-bold text-[#191919]"
                   >
                     {otherFamily.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -366,7 +366,7 @@ export function FamilyLettersPanel({
                   </select>
                 </label>
 
-                <div className="space-y-1 text-xs font-bold text-[#536451]">
+                <div className="space-y-1 text-xs font-bold text-[#626262]">
                   <span>{isBn ? "কাগজের ধরন" : "Letter paper"}</span>
                   <div className="flex flex-wrap gap-1.5">
                     {(["ivory", "floral", "vintage", "sage"] as const).map(
@@ -377,8 +377,8 @@ export function FamilyLettersPanel({
                           onClick={() => setPaperStyle(ps)}
                           className={`min-h-10 px-3 rounded-xl text-xs font-bold border capitalize cursor-pointer ${
                             paperStyle === ps
-                              ? "bg-[#285943] text-white border-[#285943]"
-                              : "bg-white text-[#243B30] border-[#E2D5BE]"
+                              ? "bg-[#FF5900] text-white border-[#FF5900]"
+                              : "bg-white text-[#191919] border-[#EFE3D6]"
                           }`}
                         >
                           {ps}
@@ -398,7 +398,7 @@ export function FamilyLettersPanel({
                     ? "চিঠির শিরোনাম (যেমন: প্রিয় আম্মু, কেমন আছো?)"
                     : "Greeting title (e.g. Dear Ma, thinking of you)"
                 }
-                className="w-full min-h-12 rounded-xl bg-white/90 border border-[#E2D5BE] px-4 text-base font-semibold text-[#243B30]"
+                className="w-full min-h-12 rounded-xl bg-white/90 border border-[#EFE3D6] px-4 text-base font-semibold text-[#191919]"
               />
 
               <textarea
@@ -411,7 +411,7 @@ export function FamilyLettersPanel({
                     ? "আপনার মনের কথা লিখুন..."
                     : "Write your warm letter here..."
                 }
-                className="w-full rounded-2xl bg-white/90 border border-[#E2D5BE] p-4 text-base leading-relaxed text-[#243B30]"
+                className="w-full rounded-2xl bg-white/90 border border-[#EFE3D6] p-4 text-base leading-relaxed text-[#191919]"
               />
 
               {/* Multimedia Attachments: Voice, Photo, Sketch */}
@@ -429,15 +429,15 @@ export function FamilyLettersPanel({
                   <button
                     type="button"
                     onClick={() => void startVoiceCapture("compose")}
-                    className="min-h-11 px-3.5 rounded-xl bg-white border border-[#E2D5BE] text-xs font-bold text-[#243B30] inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-11 px-3.5 rounded-xl bg-white border border-[#EFE3D6] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Mic className="h-4 w-4 text-[#C65D36]" />
+                    <Mic className="h-4 w-4 text-[#FF5900]" />
                     <span>{isBn ? "ভয়েস যোগ করুন" : "Add voice"}</span>
                   </button>
                 )}
 
-                <label className="min-h-11 px-3.5 rounded-xl bg-white border border-[#E2D5BE] text-xs font-bold text-[#243B30] inline-flex items-center gap-1.5 cursor-pointer">
-                  <ImageIcon className="h-4 w-4 text-[#285943]" />
+                <label className="min-h-11 px-3.5 rounded-xl bg-white border border-[#EFE3D6] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer">
+                  <ImageIcon className="h-4 w-4 text-[#FF5900]" />
                   <span>{isBn ? "ছবি যোগ করুন" : "Add photo"}</span>
                   <input
                     type="file"
@@ -458,9 +458,9 @@ export function FamilyLettersPanel({
                 <button
                   type="button"
                   onClick={() => setShowSketchPad((v) => !v)}
-                  className="min-h-11 px-3.5 rounded-xl bg-white border border-[#E2D5BE] text-xs font-bold text-[#243B30] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-11 px-3.5 rounded-xl bg-white border border-[#EFE3D6] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <PenTool className="h-4 w-4 text-[#73533E]" />
+                  <PenTool className="h-4 w-4 text-[#C84400]" />
                   <span>{isBn ? "হাতে আঁকুন" : "Add drawing"}</span>
                 </button>
               </div>
@@ -475,7 +475,7 @@ export function FamilyLettersPanel({
                     onPointerMove={moveCanvasStroke}
                     onPointerUp={endCanvasStroke}
                     onPointerLeave={endCanvasStroke}
-                    className="w-full max-w-md h-36 rounded-xl bg-white border border-[#E2D5BE] touch-none cursor-crosshair"
+                    className="w-full max-w-md h-36 rounded-xl bg-white border border-[#EFE3D6] touch-none cursor-crosshair"
                   />
                 </div>
               )}
@@ -488,7 +488,7 @@ export function FamilyLettersPanel({
                 <img
                   src={photoDataUrl}
                   alt="Letter attachment"
-                  className="h-24 rounded-xl object-cover border border-[#E2D5BE]"
+                  className="h-24 rounded-xl object-cover border border-[#EFE3D6]"
                 />
               )}
 
@@ -507,7 +507,7 @@ export function FamilyLettersPanel({
                   type="button"
                   disabled={busy}
                   onClick={() => void handleSubmitLetter(true)}
-                  className="min-h-12 px-4 rounded-xl bg-white border border-[#E2D5BE] text-sm font-bold text-[#536451] cursor-pointer"
+                  className="min-h-12 px-4 rounded-xl bg-white border border-[#EFE3D6] text-sm font-bold text-[#626262] cursor-pointer"
                 >
                   {isBn ? "খসড়া রাখুন" : "Save Draft"}
                 </button>
@@ -523,18 +523,18 @@ export function FamilyLettersPanel({
           data-testid={`opened-letter-${openedLetter.id}`}
           className={`${PAPER_CLASS[openedLetter.paperStyle]} rounded-[26px] p-5 sm:p-7 space-y-5 shadow-md`}
         >
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2D5BE] pb-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EFE3D6] pb-4">
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-[#C65D36]">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#FF5900]">
                 {isBn
                   ? `প্রেরক: ${openedLetter.senderName} (${openedLetter.senderRelationship})`
                   : `From ${openedLetter.senderName} (${openedLetter.senderRelationship})`}
               </p>
-              <h3 className={`${styles.headingSerif} text-2xl font-bold text-[#243B30] mt-1`}>
+              <h3 className={`${styles.headingSerif} text-2xl font-bold text-[#191919] mt-1`}>
                 {openedLetter.title ||
                   (isBn ? "ভালোবাসার চিঠি" : "A Letter From Home")}
               </h3>
-              <p className="text-xs text-[#536451] mt-1">
+              <p className="text-xs text-[#626262] mt-1">
                 {openedLetter.createdAtUtc.slice(0, 10)} · {openedLetter.status}
               </p>
             </div>
@@ -549,9 +549,9 @@ export function FamilyLettersPanel({
                       { lang }
                     )
                   }
-                  className="min-h-11 px-3.5 rounded-xl bg-white border border-[#E2D5BE] text-xs font-bold text-[#243B30] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-11 px-3.5 rounded-xl bg-white border border-[#EFE3D6] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Volume2 className="h-4 w-4 text-[#C65D36]" />
+                  <Volume2 className="h-4 w-4 text-[#FF5900]" />
                   <span>{isBn ? "পড়ে শোনাও" : "Read aloud"}</span>
                 </button>
               )}
@@ -566,8 +566,8 @@ export function FamilyLettersPanel({
                 }
                 className={`min-h-11 min-w-11 rounded-xl border flex items-center justify-center cursor-pointer ${
                   openedLetter.isFavorite
-                    ? "bg-[#FFE7DC] border-[#C65D36] text-[#C65D36]"
-                    : "bg-white border-[#E2D5BE] text-[#536451]"
+                    ? "bg-[#FFE7DC] border-[#FF5900] text-[#FF5900]"
+                    : "bg-white border-[#EFE3D6] text-[#626262]"
                 }`}
               >
                 <Heart
@@ -577,7 +577,7 @@ export function FamilyLettersPanel({
               <button
                 type="button"
                 onClick={() => setOpenedLetterId(null)}
-                className="min-h-11 px-3.5 rounded-xl bg-white border border-[#E2D5BE] text-xs font-bold text-[#243B30] cursor-pointer"
+                className="min-h-11 px-3.5 rounded-xl bg-white border border-[#EFE3D6] text-xs font-bold text-[#191919] cursor-pointer"
               >
                 {isBn ? "বন্ধ করুন" : "Close"}
               </button>
@@ -585,7 +585,7 @@ export function FamilyLettersPanel({
           </div>
 
           {openedLetter.bodyText && (
-            <p className="text-lg sm:text-xl leading-relaxed text-[#243B30] whitespace-pre-wrap">
+            <p className="text-lg sm:text-xl leading-relaxed text-[#191919] whitespace-pre-wrap">
               {openedLetter.bodyText}
             </p>
           )}
@@ -595,7 +595,7 @@ export function FamilyLettersPanel({
             <img
               src={openedLetter.photoDataUrl}
               alt="Letter photograph"
-              className="w-full max-h-[360px] object-contain rounded-2xl border border-[#E2D5BE] bg-white"
+              className="w-full max-h-[360px] object-contain rounded-2xl border border-[#EFE3D6] bg-white"
             />
           )}
 
@@ -604,13 +604,13 @@ export function FamilyLettersPanel({
             <img
               src={openedLetter.drawingDataUrl}
               alt="Hand-drawn sketch"
-              className="max-w-sm rounded-2xl border border-[#E2D5BE] bg-white p-2"
+              className="max-w-sm rounded-2xl border border-[#EFE3D6] bg-white p-2"
             />
           )}
 
           {openedLetter.audioDataUrl && (
             <div className="space-y-1">
-              <p className="text-xs font-bold text-[#536451]">
+              <p className="text-xs font-bold text-[#626262]">
                 {isBn ? "সংযুক্ত ভয়েস বার্তা:" : "Attached voice message:"}
               </p>
               <audio controls src={openedLetter.audioDataUrl} className="w-full" />
@@ -621,27 +621,27 @@ export function FamilyLettersPanel({
             <video
               controls
               src={openedLetter.videoDataUrl}
-              className="w-full max-h-80 rounded-2xl border border-[#E2D5BE]"
+              className="w-full max-h-80 rounded-2xl border border-[#EFE3D6]"
             />
           )}
 
           {/* Replies Thread */}
           {openedLetter.replies.length > 0 && (
-            <div className="space-y-2.5 pt-3 border-t border-[#E2D5BE]">
-              <p className="text-sm font-bold text-[#285943]">
+            <div className="space-y-2.5 pt-3 border-t border-[#EFE3D6]">
+              <p className="text-sm font-bold text-[#FF5900]">
                 {isBn ? "উত্তরসমূহ" : "Replies"}
               </p>
               {openedLetter.replies.map((rep) => (
                 <div
                   key={rep.id}
                   data-testid={`letter-reply-${rep.id}`}
-                  className="rounded-2xl bg-white/90 border border-[#E2D5BE] p-3.5 space-y-2"
+                  className="rounded-2xl bg-white/90 border border-[#EFE3D6] p-3.5 space-y-2"
                 >
-                  <p className="text-xs font-bold text-[#C65D36]">
+                  <p className="text-xs font-bold text-[#FF5900]">
                     {rep.authorName}
                   </p>
                   {rep.bodyText && (
-                    <p className="text-base text-[#243B30]">{rep.bodyText}</p>
+                    <p className="text-base text-[#191919]">{rep.bodyText}</p>
                   )}
                   {rep.audioDataUrl && (
                     <audio controls src={rep.audioDataUrl} className="w-full h-10" />
@@ -654,9 +654,9 @@ export function FamilyLettersPanel({
           {/* Reply Form (Voice or Text) */}
           <form
             onSubmit={(e) => void handleSendReply(e)}
-            className="pt-3 border-t border-[#E2D5BE] space-y-2.5"
+            className="pt-3 border-t border-[#EFE3D6] space-y-2.5"
           >
-            <p className="text-sm font-bold text-[#243B30]">
+            <p className="text-sm font-bold text-[#191919]">
               {isBn ? "উত্তর পাঠান (লিখে বা কণ্ঠে)" : "Send a reply (voice or text)"}
             </p>
             <div className="flex flex-col sm:flex-row gap-2">
@@ -667,7 +667,7 @@ export function FamilyLettersPanel({
                 placeholder={
                   isBn ? "একটি ছোট্ট উত্তর লিখুন..." : "Write a warm reply..."
                 }
-                className="flex-1 min-h-12 rounded-xl bg-white border border-[#E2D5BE] px-4 text-base"
+                className="flex-1 min-h-12 rounded-xl bg-white border border-[#EFE3D6] px-4 text-base"
               />
               {recordingFor === "reply" ? (
                 <button
@@ -682,9 +682,9 @@ export function FamilyLettersPanel({
                 <button
                   type="button"
                   onClick={() => void startVoiceCapture("reply")}
-                  className="min-h-12 px-4 rounded-xl bg-white border border-[#E2D5BE] text-sm font-bold text-[#243B30] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="min-h-12 px-4 rounded-xl bg-white border border-[#EFE3D6] text-sm font-bold text-[#191919] inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <Mic className="h-4 w-4 text-[#C65D36]" />
+                  <Mic className="h-4 w-4 text-[#FF5900]" />
                   <span>{isBn ? "কণ্ঠের উত্তর" : "Voice reply"}</span>
                 </button>
               )}
@@ -706,12 +706,12 @@ export function FamilyLettersPanel({
 
       {/* Letter Envelope List */}
       {visibleLetters.length === 0 ? (
-        <div className="rounded-[24px] bg-white border border-[#E7DCC8] p-8 text-center space-y-2">
-          <Mail className="h-10 w-10 text-[#C65D36] mx-auto" />
-          <p className={`${styles.headingSerif} text-xl font-bold text-[#243B30]`}>
+        <div className="rounded-[24px] bg-white border border-[#EFE3D6] p-8 text-center space-y-2">
+          <Mail className="h-10 w-10 text-[#FF5900] mx-auto" />
+          <p className={`${styles.headingSerif} text-xl font-bold text-[#191919]`}>
             {isBn ? "নতুন কোনো চিঠি আসেনি।" : "No letters here right now."}
           </p>
-          <p className="text-base text-[#536451]">
+          <p className="text-base text-[#626262]">
             {isBn
               ? "পরিবারের কেউ চিঠি পাঠালে বারান্দার ডাকবাক্সে খাম দেখতে পাবেন।"
               : "When family sends a letter or voice note, an envelope appears on your veranda."}
@@ -730,16 +730,16 @@ export function FamilyLettersPanel({
                 onClick={() => handleOpenLetter(letter)}
                 className={`rounded-[22px] p-4 sm:p-5 text-left border-2 transition-all cursor-pointer flex items-start justify-between gap-3 ${
                   isUnread
-                    ? "bg-[#FFF3DF] border-[#E9B65B] shadow-sm"
-                    : "bg-white border-[#E7DCC8] hover:border-[#285943]"
+                    ? "bg-[#FFF3E8] border-[#FFBB82] shadow-sm"
+                    : "bg-white border-[#EFE3D6] hover:border-[#FF5900]"
                 }`}
               >
                 <div className="flex items-start gap-3 min-w-0">
                   <span
                     className={`h-12 w-12 rounded-2xl flex items-center justify-center shrink-0 ${
                       isUnread
-                        ? "bg-[#C65D36] text-white"
-                        : "bg-[#DCE9D8] text-[#285943]"
+                        ? "bg-[#FF5900] text-white"
+                        : "bg-[#FFF1E6] text-[#FF5900]"
                     }`}
                   >
                     {isUnread ? (
@@ -749,18 +749,18 @@ export function FamilyLettersPanel({
                     )}
                   </span>
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-[#C65D36]">
+                    <p className="text-xs font-bold text-[#FF5900]">
                       {letter.senderId === hub.viewerId
                         ? isBn
                           ? `প্রাপক: ${letter.recipientName}`
                           : `To: ${letter.recipientName}`
                         : letter.senderName}
                     </p>
-                    <p className="font-bold text-lg text-[#243B30] truncate">
+                    <p className="font-bold text-lg text-[#191919] truncate">
                       {letter.title ||
                         (isBn ? "আপনার জন্য একটি চিঠি" : "A Letter From Home")}
                     </p>
-                    <p className="text-sm text-[#536451] line-clamp-2 mt-0.5">
+                    <p className="text-sm text-[#626262] line-clamp-2 mt-0.5">
                       {letter.bodyText ||
                         (letter.audioDataUrl
                           ? isBn
@@ -771,7 +771,7 @@ export function FamilyLettersPanel({
                   </div>
                 </div>
                 {isUnread && (
-                  <span className="rounded-full bg-[#C65D36] text-white text-[11px] font-extrabold px-2.5 py-1 shrink-0">
+                  <span className="rounded-full bg-[#FF5900] text-white text-[11px] font-extrabold px-2.5 py-1 shrink-0">
                     {isBn ? "নতুন" : "NEW"}
                   </span>
                 )}

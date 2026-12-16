@@ -98,24 +98,24 @@ export function CaregiverFamilyConnectionSection({
   return (
     <section
       aria-label={isBn ? "পরিবারের সাথে সংযোগ" : "Family Connection"}
-      className={`${styles.addaRoot} rounded-[28px] bg-[#FFF8ED] border border-[#E7DCC8] p-5 sm:p-6 space-y-5 shadow-[0_8px_28px_rgba(36,59,48,0.05)]`}
+      className={`${styles.addaRoot} kivo-peach-bloom rounded-[28px] border border-[#EAEAEA] p-5 sm:p-6 space-y-5 shadow-[0_8px_28px_rgba(25,25,25,0.04)]`}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="inline-flex items-center gap-1.5 text-[13px] font-bold uppercase tracking-wider text-[#C65D36]">
+          <div className="inline-flex items-center gap-1.5 text-[13px] font-bold uppercase tracking-wider text-[#FF5900]">
             <HeartHandshake className="w-4 h-4" />
             <span>
               {isBn ? "পরিবারের সাথে সংযোগ" : "Family Connection"}
             </span>
           </div>
           <h2
-            className={`${styles.headingSerif} text-[24px] sm:text-[28px] font-bold text-[#243B30] mt-0.5`}
+            className={`${styles.headingSerif} text-[24px] sm:text-[28px] font-bold text-[#191919] mt-0.5`}
           >
             {isBn
               ? "দূরে থেকেও ভালোবাসা ও আনন্দ ভাগ করে নিন"
               : "Share warmth, photos, flowers & Ludo across miles"}
           </h2>
-          <p className="text-[15px] text-[#536451]">
+          <p className="text-[15px] text-[#626262]">
             {isBn
               ? "শুধু অনুমতিপ্রাপ্ত পারিবারিক স্মৃতি, চিঠি, বাগান ও লুডু এখানে দেখা যায় — মা-বাবার ব্যক্তিগত আলাপ সম্পূর্ণ গোপন থাকে।"
               : "Only shared family letters, photos, stories, garden updates, and Ludo appear here — your parent's private companion chats always stay private."}
@@ -124,16 +124,16 @@ export function CaregiverFamilyConnectionSection({
       </div>
 
       {/* Sub-tabs */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 p-1.5 rounded-[18px] bg-[#F7F5F2]">
         {tabs.map(({ id, bn, en, icon: Icon, badge }) => (
           <button
             key={id}
             type="button"
             onClick={() => setActiveTab(id)}
-            className={`min-h-[46px] px-4 rounded-2xl text-[15px] font-semibold inline-flex items-center gap-2 border transition-colors ${
+            className={`min-h-[44px] px-4 rounded-[14px] text-[15px] font-semibold inline-flex items-center gap-2 transition-all cursor-pointer ${
               activeTab === id
-                ? "bg-[#285943] text-[#FFF8ED] border-[#285943]"
-                : "bg-[#FFFDF7] text-[#243B30] border-[#E7DCC8] hover:border-[#C65D36]"
+                ? "bg-white text-[#FF5900] shadow-[0_4px_14px_rgba(255,89,0,0.14)] ring-1 ring-[#FFE0C8]"
+                : "text-[#4D4D4D] hover:text-[#191919] hover:bg-white/70"
             }`}
           >
             <Icon className="w-4 h-4 shrink-0" />
@@ -142,8 +142,8 @@ export function CaregiverFamilyConnectionSection({
               <span
                 className={`px-2 py-0.5 rounded-full text-[12px] font-bold ${
                   activeTab === id
-                    ? "bg-[#E9B65B] text-[#243B30]"
-                    : "bg-[#DCE9D8] text-[#243B30]"
+                    ? "bg-[#FFF1E6] text-[#FF5900]"
+                    : "bg-white text-[#626262]"
                 }`}
               >
                 {badge}

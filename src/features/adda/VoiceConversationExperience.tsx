@@ -383,8 +383,8 @@ export function VoiceConversationExperience({
     >
       {/* Top Bar: Transparent AI Identity + Memory Settings Entry */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-2 rounded-full bg-[#DCE9D8] px-3.5 py-1.5 text-xs sm:text-sm font-bold text-[#243B30]">
-          <Info className="h-4 w-4 text-[#285943]" />
+        <div className="inline-flex items-center gap-2 rounded-full bg-[#FFF1E6] px-3.5 py-1.5 text-xs sm:text-sm font-bold text-[#191919]">
+          <Info className="h-4 w-4 text-[#FF5900]" />
           <span>
             {isBn
               ? `${compMeta.nameBn} · আপনার এআই সঙ্গী`
@@ -396,9 +396,9 @@ export function VoiceConversationExperience({
           type="button"
           data-testid="open-memory-settings-btn"
           onClick={onOpenMemorySettings}
-          className="min-h-11 px-4 rounded-2xl bg-white border border-[#E2D5BE] text-xs sm:text-sm font-bold text-[#285943] inline-flex items-center gap-2 cursor-pointer"
+          className="min-h-11 px-4 rounded-2xl bg-white border border-[#EFE3D6] text-xs sm:text-sm font-bold text-[#FF5900] inline-flex items-center gap-2 cursor-pointer"
         >
-          <Brain className="h-4 w-4 text-[#C65D36]" />
+          <Brain className="h-4 w-4 text-[#FF5900]" />
           <span>
             {isBn
               ? `সঙ্গী যা মনে রেখেছে (${hub.memories.length})`
@@ -411,9 +411,9 @@ export function VoiceConversationExperience({
       {hub.upcomingFollowUpMemory && turns.length === 0 && (
         <div
           data-testid="memory-followup-banner"
-          className="rounded-[20px] bg-white border border-[#E9B65B] p-4 flex flex-wrap items-center justify-between gap-3"
+          className="rounded-[20px] bg-white border border-[#FFBB82] p-4 flex flex-wrap items-center justify-between gap-3"
         >
-          <p className="text-base text-[#243B30] font-semibold">
+          <p className="text-base text-[#191919] font-semibold">
             {isBn
               ? `আগে বলেছিলেন: “${hub.upcomingFollowUpMemory.summaryText}” — এ বিষয়ে কোনো নতুন খবর আছে?`
               : `Earlier you mentioned: "${hub.upcomingFollowUpMemory.summaryText}" — how did that go?`}
@@ -427,7 +427,7 @@ export function VoiceConversationExperience({
                   : `Let's talk about ${hub.upcomingFollowUpMemory!.summaryText}.`
               )
             }
-            className="min-h-11 px-4 rounded-2xl bg-[#FFF3DF] border border-[#E9B65B] text-sm font-bold text-[#73533E] cursor-pointer"
+            className="min-h-11 px-4 rounded-2xl bg-[#FFF3E8] border border-[#FFBB82] text-sm font-bold text-[#C84400] cursor-pointer"
           >
             {isBn ? "গল্প করি" : "Talk about it"}
           </button>
@@ -445,7 +445,7 @@ export function VoiceConversationExperience({
         <p
           role="status"
           aria-live="polite"
-          className={`${styles.headingSerif} text-xl sm:text-2xl font-bold text-[#243B30]`}
+          className={`${styles.headingSerif} text-xl sm:text-2xl font-bold text-[#191919]`}
         >
           {stageLabel}
         </p>
@@ -455,7 +455,7 @@ export function VoiceConversationExperience({
           {stage === "listening" && (
             <span
               aria-hidden="true"
-              className={`absolute inset-0 rounded-full border-4 border-[#C65D36] ${styles.voiceRingAnim}`}
+              className={`absolute inset-0 rounded-full border-4 border-[#FF5900] ${styles.voiceRingAnim}`}
             />
           )}
           <button
@@ -487,16 +487,16 @@ export function VoiceConversationExperience({
               <button
                 type="button"
                 onClick={handlePauseOrResumeSpeech}
-                className="min-h-12 px-4 rounded-2xl bg-white border border-[#E2D5BE] text-sm font-bold text-[#243B30] inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-12 px-4 rounded-2xl bg-white border border-[#EFE3D6] text-sm font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {stage === "speaking" ? (
                   <>
-                    <Pause className="h-4 w-4 text-[#C65D36]" />
+                    <Pause className="h-4 w-4 text-[#FF5900]" />
                     <span>{isBn ? "বিরতি" : "Pause"}</span>
                   </>
                 ) : (
                   <>
-                    <Play className="h-4 w-4 text-[#285943]" />
+                    <Play className="h-4 w-4 text-[#FF5900]" />
                     <span>{isBn ? "চালিয়ে যান" : "Continue"}</span>
                   </>
                 )}
@@ -508,7 +508,7 @@ export function VoiceConversationExperience({
                   stopBanglaSpeech();
                   setStage("ready");
                 }}
-                className="min-h-12 px-4 rounded-2xl bg-[#FFF3DF] border border-[#E9B65B] text-sm font-bold text-[#73533E] inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-12 px-4 rounded-2xl bg-[#FFF3E8] border border-[#FFBB82] text-sm font-bold text-[#C84400] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Square className="h-4 w-4" />
                 <span>{isBn ? "থামান" : "Interrupt"}</span>
@@ -521,9 +521,9 @@ export function VoiceConversationExperience({
               type="button"
               data-testid="adda-repeat-btn"
               onClick={() => speakResponse(lastAssistantText)}
-              className="min-h-12 px-4 rounded-2xl bg-white border border-[#E2D5BE] text-sm font-bold text-[#243B30] inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-12 px-4 rounded-2xl bg-white border border-[#EFE3D6] text-sm font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <RotateCcw className="h-4 w-4 text-[#285943]" />
+              <RotateCcw className="h-4 w-4 text-[#FF5900]" />
               <span>{isBn ? "আবার শুনুন" : "Repeat response"}</span>
             </button>
           )}
@@ -532,9 +532,9 @@ export function VoiceConversationExperience({
             type="button"
             data-testid="adda-toggle-type-btn"
             onClick={() => setShowTextBox((v) => !v)}
-            className="min-h-12 px-4 rounded-2xl bg-white border border-[#E2D5BE] text-sm font-bold text-[#243B30] inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-12 px-4 rounded-2xl bg-white border border-[#EFE3D6] text-sm font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Keyboard className="h-4 w-4 text-[#285943]" />
+            <Keyboard className="h-4 w-4 text-[#FF5900]" />
             <span>{isBn ? "লিখে কথা বলুন" : "Type a message"}</span>
           </button>
 
@@ -543,7 +543,7 @@ export function VoiceConversationExperience({
               type="button"
               data-testid="adda-end-conversation-btn"
               onClick={handleEndConversation}
-              className="min-h-12 px-4 rounded-2xl bg-white border border-[#E2D5BE] text-sm font-bold text-[#536451] inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-12 px-4 rounded-2xl bg-white border border-[#EFE3D6] text-sm font-bold text-[#626262] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <X className="h-4 w-4" />
               <span>{isBn ? "আড্ডা শেষ করি" : "End conversation"}</span>
@@ -559,7 +559,7 @@ export function VoiceConversationExperience({
             e.preventDefault();
             void sendTurn(textInput);
           }}
-          className="flex flex-col sm:flex-row gap-2.5 bg-white rounded-[22px] border border-[#E2D5BE] p-3"
+          className="flex flex-col sm:flex-row gap-2.5 bg-white rounded-[22px] border border-[#EFE3D6] p-3"
         >
           <input
             value={textInput}
@@ -570,7 +570,7 @@ export function VoiceConversationExperience({
                 ? "এখানে বাংলা বা ইংরেজিতে লিখুন..."
                 : "Type calmly in English or Bangla..."
             }
-            className="flex-1 min-h-13 rounded-2xl bg-[#FFF8ED] border border-[#E7DCC8] px-4 text-lg text-[#243B30]"
+            className="flex-1 min-h-13 rounded-2xl bg-[#FFF7F0] border border-[#EFE3D6] px-4 text-lg text-[#191919]"
           />
           <button
             type="submit"
@@ -594,7 +594,7 @@ export function VoiceConversationExperience({
         </div>
       )}
       {aiNotice && (
-        <p className="text-xs sm:text-sm text-[#536451] bg-white/80 rounded-2xl px-4 py-2.5 border border-[#E7DCC8]">
+        <p className="text-xs sm:text-sm text-[#626262] bg-white/80 rounded-2xl px-4 py-2.5 border border-[#EFE3D6]">
           {aiNotice}
         </p>
       )}
@@ -604,7 +604,7 @@ export function VoiceConversationExperience({
         <div
           role="status"
           data-testid="saved-memory-chip"
-          className="rounded-[18px] bg-[#DCE9D8] border border-[#BBD2B5] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm text-[#243B30]"
+          className="rounded-[18px] bg-[#FFF1E6] border border-[#FFD7B5] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm text-[#191919]"
         >
           <span className="font-semibold">
             {isBn
@@ -617,7 +617,7 @@ export function VoiceConversationExperience({
               await onDeleteSavedMemory(savedMemChip.id);
               setSavedMemChip(null);
             }}
-            className="min-h-9 px-3 rounded-xl bg-white border border-[#BBD2B5] text-xs font-bold text-[#8A2D19] cursor-pointer"
+            className="min-h-9 px-3 rounded-xl bg-white border border-[#FFD7B5] text-xs font-bold text-[#8A2D19] cursor-pointer"
           >
             {isBn ? "ভুলে যান" : "Forget this"}
           </button>
@@ -628,7 +628,7 @@ export function VoiceConversationExperience({
       {turns.length > 0 && (
         <div
           data-testid="adda-conversation-transcript"
-          className="space-y-3 bg-white/80 rounded-[24px] border border-[#E7DCC8] p-4 sm:p-5"
+          className="space-y-3 bg-white/80 rounded-[24px] border border-[#EFE3D6] p-4 sm:p-5"
         >
           {turns.map((turn) => (
             <div
@@ -640,8 +640,8 @@ export function VoiceConversationExperience({
               <div
                 className={`max-w-[92%] sm:max-w-[82%] rounded-[22px] px-4 py-3 text-base sm:text-lg leading-relaxed ${
                   turn.role === "user"
-                    ? "bg-[#285943] text-[#FFF8ED]"
-                    : "bg-[#FFF8ED] border border-[#E7DCC8] text-[#243B30]"
+                    ? "bg-[#FF5900] text-white"
+                    : "bg-[#FFF7F0] border border-[#EFE3D6] text-[#191919]"
                 }`}
               >
                 <p>{turn.text}</p>
@@ -649,7 +649,7 @@ export function VoiceConversationExperience({
                   <button
                     type="button"
                     onClick={() => speakResponse(turn.text)}
-                    className="mt-2 inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#C65D36] cursor-pointer"
+                    className="mt-2 inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#FF5900] cursor-pointer"
                   >
                     <Volume2 className="h-4 w-4" />
                     <span>{isBn ? "আবার শুনুন" : "Listen again"}</span>
@@ -680,14 +680,14 @@ export function VoiceConversationExperience({
       <div className="space-y-3 pt-1">
         <div className="flex items-center justify-between gap-2">
           <h3
-            className={`${styles.headingSerif} text-xl sm:text-2xl font-bold text-[#243B30]`}
+            className={`${styles.headingSerif} text-xl sm:text-2xl font-bold text-[#191919]`}
           >
             {isBn ? "আজ কী নিয়ে গল্প করবেন?" : "What shall we talk about today?"}
           </h3>
           <button
             type="button"
             onClick={() => setShowAllSuggestions((v) => !v)}
-            className="min-h-10 px-3 rounded-xl text-sm font-bold text-[#285943] inline-flex items-center gap-1 cursor-pointer"
+            className="min-h-10 px-3 rounded-xl text-sm font-bold text-[#FF5900] inline-flex items-center gap-1 cursor-pointer"
           >
             <span>
               {showAllSuggestions
@@ -713,7 +713,7 @@ export function VoiceConversationExperience({
               type="button"
               data-testid="adda-suggestion-chip"
               onClick={() => void sendTurn(topic)}
-              className="min-h-14 rounded-[18px] bg-white border border-[#E2D5BE] hover:border-[#C65D36] px-4 py-3 text-left text-base sm:text-lg font-semibold text-[#243B30] cursor-pointer transition-colors"
+              className="min-h-14 rounded-[18px] bg-white border border-[#EFE3D6] hover:border-[#FF5900] px-4 py-3 text-left text-base sm:text-lg font-semibold text-[#191919] cursor-pointer transition-colors"
             >
               {topic}
             </button>

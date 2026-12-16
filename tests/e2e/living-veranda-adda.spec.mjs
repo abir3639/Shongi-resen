@@ -396,10 +396,10 @@ async function main() {
     // Open Family Ludo & start a real server-backed Computer match + Roll Dice
     await parentPage.getByRole("button", { name: /লুডু/i }).first().click();
     await parentPage.waitForSelector('text=নতুন লুডু খেলা শুরু করুন');
-    await parentPage.getByRole("button", { name: /কম্পিউটারের সাথে/i }).click();
+    await parentPage.getByRole("button", { name: /কম্পিউটারের সাথে/i }).first().click();
     await parentPage.waitForSelector('button:has-text("ছক্কা চালুন")');
-    await parentPage.getByRole("button", { name: /ছক্কা চালুন/i }).click();
-    await parentPage.waitForTimeout(450);
+    await parentPage.getByRole("button", { name: /ছক্কা চালুন/i }).first().click();
+    await parentPage.waitForTimeout(650);
     await parentPage.screenshot({
       path: path.join(SHOT_DIR, "11-family-ludo-1366.png"),
       fullPage: true,

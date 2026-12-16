@@ -41,7 +41,7 @@ const COURTYARD_GAMES: GameCatalogItem[] = [
     en: "Family Ludo",
     descBn: "পরিবার, পাশাপাশি বা কম্পিউটারের সাথে চেনা লুডু",
     descEn: "Classic Ludo with family remotely, locally, or vs Computer",
-    tint: "#FCEEE5",
+    tint: "#FFF3E8",
     badgeBn: "পরিবারের সাথে",
     badgeEn: "Multiplayer",
   },
@@ -51,7 +51,7 @@ const COURTYARD_GAMES: GameCatalogItem[] = [
     en: "Aam Kurano",
     descBn: "বাংলার আমবাগানে পাকা আম ঝুড়িতে তুলুন",
     descEn: "Gather ripe golden mangoes from the Bengali orchard",
-    tint: "#FBF3DC",
+    tint: "#FFFFFF",
   },
   {
     key: "hate_bajare",
@@ -59,7 +59,7 @@ const COURTYARD_GAMES: GameCatalogItem[] = [
     en: "Hate Bajare",
     descBn: "বাজারের ফর্দ মনে রেখে থলে ভরে নিন",
     descEn: "Remember familiar Bangladeshi bazaar items",
-    tint: "#EAF2E5",
+    tint: "#FFF9F4",
   },
   {
     key: "probader_ashor",
@@ -67,7 +67,7 @@ const COURTYARD_GAMES: GameCatalogItem[] = [
     en: "Probader Ashor",
     descBn: "বাংলার চিরচেনা প্রবাদ-প্রবচন সম্পূর্ণ করুন",
     descEn: "Complete timeless Bengali proverbs with warm meanings",
-    tint: "#F7EFE2",
+    tint: "#FFFFFF",
   },
   {
     key: "purono_sur",
@@ -75,7 +75,7 @@ const COURTYARD_GAMES: GameCatalogItem[] = [
     en: "Purono Diner Sur",
     descBn: "ভাটিয়ালি, বাউল ও সাঁঝের বাঁশির সুর চিনুন",
     descEn: "Recognize nostalgic Bengali folk-inspired melodies",
-    tint: "#F4EBE1",
+    tint: "#FFF7F0",
   },
   {
     key: "amader_gram",
@@ -83,7 +83,7 @@ const COURTYARD_GAMES: GameCatalogItem[] = [
     en: "Amader Gram",
     descBn: "শান্ত গ্রামের দুটি ছবির ৫টি অমিল খুঁজুন",
     descEn: "Spot gentle differences in a Bengali village painting",
-    tint: "#E7F0E9",
+    tint: "#FFFFFF",
   },
   {
     key: "ghuri_utshob",
@@ -91,7 +91,7 @@ const COURTYARD_GAMES: GameCatalogItem[] = [
     en: "Ghuri Utshob",
     descBn: "বিকেলের আকাশে রঙিন ঘুড়ি ওড়ানোর আনন্দ",
     descEn: "Lift colorful Bengali kites into the golden sky",
-    tint: "#FBEBDD",
+    tint: "#FFF5EC",
   },
   {
     key: "rannaghor",
@@ -99,7 +99,7 @@ const COURTYARD_GAMES: GameCatalogItem[] = [
     en: "Rannaghor",
     descBn: "খিচুড়ি, পায়েস ও পিঠার উপকরণ সাজান",
     descEn: "Match traditional ingredients for beloved Bengali dishes",
-    tint: "#F7EFE4",
+    tint: "#FFFFFF",
   },
   {
     key: "chobir_mela",
@@ -107,7 +107,7 @@ const COURTYARD_GAMES: GameCatalogItem[] = [
     en: "Chobir Mela",
     descBn: "পরিবারের ছবি ও বাংলার নকশায় জোড়া মেলানো",
     descEn: "Gentle memory pairs with family photos & watercolor art",
-    tint: "#EDF2EA",
+    tint: "#FFF8F2",
   },
   {
     key: "fuler_bagan",
@@ -115,7 +115,7 @@ const COURTYARD_GAMES: GameCatalogItem[] = [
     en: "Fuler Bagan",
     descBn: "বীজ বুনে ফুল ফোটান ও পারিবারিক বাগানে লাগান",
     descEn: "Nurture flower seeds into your Shared Family Garden",
-    tint: "#E9F2E4",
+    tint: "#FFFFFF",
     badgeBn: "বাগানের সাথে যুক্ত",
     badgeEn: "Linked to Garden",
   },
@@ -352,11 +352,11 @@ export function GamesCourtyard({
       {/* Warm Courtyard Intro Header */}
       <div className={`${styles.paperSurface} rounded-[28px] p-5 sm:p-6`}>
         <h2
-          className={`${styles.headingSerif} text-[26px] sm:text-[30px] font-bold text-[#243B30]`}
+          className={`${styles.headingSerif} text-[26px] sm:text-[30px] font-bold text-[#191919]`}
         >
           {isBn ? "খেলার উঠান" : "The Games Courtyard"}
         </h2>
-        <p className="text-[17px] text-[#536451] mt-1">
+        <p className="text-[17px] text-[#626262] mt-1">
           {isBn
             ? "কোনো তাড়া বা কঠিন নিয়ম নেই — মন ভালো রাখার ১০টি চেনা বাঙালি খেলা।"
             : "No rush or stressful timers — 10 warm, nostalgic Bengali games for joyful afternoons."}
@@ -364,16 +364,16 @@ export function GamesCourtyard({
 
         {/* Active Remote Family Ludo Banner if any room exists */}
         {hub.activeLudoRooms.length > 0 && (
-          <div className="mt-4 rounded-[20px] bg-[#FFFDF7] border-2 border-[#E9B65B] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-4 rounded-[20px] bg-white border-2 border-[#FFBB82] p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <Users className="w-6 h-6 text-[#C65D36] shrink-0" />
+              <Users className="w-6 h-6 text-[#FF5900] shrink-0" />
               <div>
-                <p className="text-[16px] font-bold text-[#243B30]">
+                <p className="text-[16px] font-bold text-[#191919]">
                   {isBn
                     ? `লুডু খেলার বোর্ড অপেক্ষা করছে (${hub.activeLudoRooms.length}টি)`
                     : `${hub.activeLudoRooms.length} active Ludo match ready to continue`}
                 </p>
-                <p className="text-[14px] text-[#536451]">
+                <p className="text-[14px] text-[#626262]">
                   {isBn
                     ? hub.activeLudoRooms[0].state.lastEventBn
                     : hub.activeLudoRooms[0].state.lastEventEn}
@@ -383,7 +383,7 @@ export function GamesCourtyard({
             <button
               type="button"
               onClick={() => setActiveGame("ludo")}
-              className={`${styles.terracottaBtn} min-h-[48px] px-5 rounded-2xl text-[16px] font-semibold`}
+              className={`${styles.terracottaBtn} min-h-[48px] px-5 rounded-2xl text-[16px] font-semibold cursor-pointer`}
             >
               {isBn ? "লুডু বোর্ডে যান" : "Open Ludo"}
             </button>
@@ -406,14 +406,14 @@ export function GamesCourtyard({
               }
               onClick={() => setActiveGame(game.key)}
               style={{ backgroundColor: game.tint }}
-              className="rounded-[24px] p-5 border border-[#E5D8C1] text-left flex flex-col justify-between gap-4 hover:border-[#C65D36] hover:-translate-y-0.5 transition-all shadow-xs min-h-[168px]"
+              className="rounded-[24px] p-5 border border-[#EFE3D6] text-left flex flex-col justify-between gap-4 hover:border-[#FF5900] hover:-translate-y-0.5 hover:shadow-[0_12px_26px_rgba(255,89,0,0.1)] transition-all shadow-[0_4px_16px_rgba(25,25,25,0.03)] min-h-[168px] cursor-pointer"
             >
               <div className="flex items-start justify-between gap-3">
-                <div className="w-14 h-14 rounded-2xl bg-[#FFFDF7]/90 border border-[#E7DCC8] flex items-center justify-center shrink-0">
+                <div className="w-14 h-14 rounded-2xl bg-[#FFF6EE] border border-[#F6DFC9] flex items-center justify-center shrink-0">
                   <GameEmblemSvg gameKey={game.key} />
                 </div>
                 {game.badgeBn && (
-                  <span className="px-3 py-1 rounded-full bg-[#285943] text-[#FFF8ED] text-[13px] font-semibold">
+                  <span className="px-3 py-1 rounded-full bg-[#FF5900] text-white text-[13px] font-semibold">
                     {isBn ? game.badgeBn : game.badgeEn}
                   </span>
                 )}
@@ -421,16 +421,16 @@ export function GamesCourtyard({
 
               <div>
                 <h3
-                  className={`${styles.headingSerif} text-[22px] font-bold text-[#243B30]`}
+                  className={`${styles.headingSerif} text-[22px] font-bold text-[#191919]`}
                 >
                   {isBn ? game.bn : game.en}
                 </h3>
-                <p className="text-[15px] text-[#536451] mt-1 leading-snug">
+                <p className="text-[15px] text-[#626262] mt-1 leading-snug">
                   {isBn ? game.descBn : game.descEn}
                 </p>
               </div>
 
-              <div className="flex items-center justify-between text-[14px] font-semibold text-[#285943] pt-1 border-t border-[#73533E]/10">
+              <div className="flex items-center justify-between text-[14px] font-semibold text-[#FF5900] pt-1 border-t border-[#F0E3D6]">
                 <span>
                   {prog && prog.sessionsPlayed > 0
                     ? isBn

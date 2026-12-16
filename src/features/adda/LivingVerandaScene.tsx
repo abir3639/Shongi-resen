@@ -349,15 +349,15 @@ export function LivingVerandaScene({
               size="md"
             />
             <div className="min-w-0 space-y-1">
-              <p className="text-sm font-bold text-[#C65D36]">
+              <p className="text-sm font-bold text-[#FF5900]">
                 {isBn ? "দূরে থেকেও, কাছেই।" : "Far from home, close at heart."}
               </p>
               <h2
-                className={`${styles.headingSerif} text-2xl sm:text-3xl font-bold text-[#243B30]`}
+                className={`${styles.headingSerif} text-2xl sm:text-3xl font-bold text-[#191919]`}
               >
                 {greeting.line1}
               </h2>
-              <p className="text-lg text-[#536451]">{greeting.line2}</p>
+              <p className="text-lg text-[#626262]">{greeting.line2}</p>
             </div>
           </div>
 
@@ -365,9 +365,9 @@ export function LivingVerandaScene({
             type="button"
             data-testid="switch-to-veranda-view-btn"
             onClick={() => void onUpdatePrefs({ viewMode: "veranda" })}
-            className="min-h-12 px-4 rounded-2xl bg-white border border-[#D8CCB7] text-sm font-bold text-[#243B30] inline-flex items-center gap-2 cursor-pointer"
+            className="min-h-12 px-4 rounded-2xl bg-white border border-[#D8CCB7] text-sm font-bold text-[#191919] inline-flex items-center gap-2 cursor-pointer"
           >
-            <Sun className="h-4 w-4 text-[#C65D36]" />
+            <Sun className="h-4 w-4 text-[#FF5900]" />
             <span>{isBn ? "বারান্দা দৃশ্য দেখুন" : "Veranda View"}</span>
           </button>
         </div>
@@ -377,17 +377,17 @@ export function LivingVerandaScene({
           <button
             type="button"
             onClick={() => onNavigate("letters")}
-            className="w-full min-h-16 rounded-[22px] bg-[#FFF2DF] border-2 border-[#E9B65B] p-4 flex items-center justify-between gap-3 text-left cursor-pointer"
+            className="w-full min-h-16 rounded-[22px] bg-[#FFF2DF] border-2 border-[#FFBB82] p-4 flex items-center justify-between gap-3 text-left cursor-pointer"
           >
             <div className="flex items-center gap-3">
-              <Mail className="h-7 w-7 text-[#C65D36] shrink-0" />
+              <Mail className="h-7 w-7 text-[#FF5900] shrink-0" />
               <div>
-                <p className="font-bold text-lg text-[#243B30]">
+                <p className="font-bold text-lg text-[#191919]">
                   {isBn
                     ? "আপনার জন্য একটি চিঠি এসেছে!"
                     : "A letter from family has arrived!"}
                 </p>
-                <p className="text-sm text-[#536451]">
+                <p className="text-sm text-[#626262]">
                   {isBn
                     ? `${hub.unreadLettersCount}টি নতুন চিঠি পড়তে এখানে চাপ দিন`
                     : `Tap here to open ${hub.unreadLettersCount} unread letter(s)`}
@@ -410,23 +410,23 @@ export function LivingVerandaScene({
                     ? onOpenCompanionPrefs()
                     : onNavigate(obj.target)
                 }
-                className="min-h-[82px] rounded-[22px] bg-white border-2 border-[#E7DCC8] hover:border-[#285943] p-4 flex items-center justify-between gap-3 text-left cursor-pointer shadow-xs transition-all"
+                className="min-h-[82px] rounded-[22px] bg-white border-2 border-[#EFE3D6] hover:border-[#FF5900] p-4 flex items-center justify-between gap-3 text-left cursor-pointer shadow-xs transition-all"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <span className="h-14 w-14 rounded-2xl bg-[#FFF4E2] text-[#285943] border border-[#EADBC3] flex items-center justify-center shrink-0">
+                  <span className="h-14 w-14 rounded-2xl bg-[#FFF4E2] text-[#FF5900] border border-[#EADBC3] flex items-center justify-center shrink-0">
                     <Icon className="h-7 w-7" />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-lg sm:text-xl font-bold text-[#243B30] leading-snug">
+                    <p className="text-lg sm:text-xl font-bold text-[#191919] leading-snug">
                       {isBn ? obj.labelBn : obj.labelEn}
                     </p>
-                    <p className="text-sm text-[#536451]">
+                    <p className="text-sm text-[#626262]">
                       {isBn ? obj.subBn : obj.subEn}
                     </p>
                   </div>
                 </div>
                 {obj.badgeCount !== undefined && obj.badgeCount > 0 && (
-                  <span className="min-w-8 h-8 px-2.5 rounded-full bg-[#C65D36] text-white text-sm font-extrabold flex items-center justify-center shrink-0">
+                  <span className="min-w-8 h-8 px-2.5 rounded-full bg-[#FF5900] text-white text-sm font-extrabold flex items-center justify-center shrink-0">
                     {obj.badgeCount}
                   </span>
                 )}
@@ -448,7 +448,7 @@ export function LivingVerandaScene({
     >
       {/* Top Greeting + View/Atmosphere Bar */}
       <div
-        className={`rounded-[28px] overflow-hidden border border-[#E2D5BE] shadow-[0_14px_38px_rgba(36,59,48,0.09)] ${skyClass}`}
+        className={`rounded-[28px] overflow-hidden border border-[#EFE3D6] shadow-[0_14px_38px_rgba(36,59,48,0.09)] ${skyClass}`}
       >
         {/* Header Bar Inside Veranda */}
         <div className="p-4 sm:p-6 pb-3 flex flex-wrap items-start justify-between gap-3">
@@ -464,7 +464,7 @@ export function LivingVerandaScene({
             </p>
             <h2
               className={`${styles.headingSerif} text-[clamp(1.65rem,4.6vw,2.35rem)] font-bold leading-snug ${
-                isNight ? "text-[#FFF8ED]" : "text-[#243B30]"
+                isNight ? "text-white" : "text-[#191919]"
               }`}
             >
               {greeting.line1}
@@ -484,9 +484,9 @@ export function LivingVerandaScene({
               type="button"
               data-testid="switch-to-simple-view-btn"
               onClick={() => void onUpdatePrefs({ viewMode: "simple" })}
-              className="min-h-11 px-3.5 rounded-2xl bg-white/90 text-[#243B30] border border-[#E2D5BE] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-11 px-3.5 rounded-2xl bg-white/90 text-[#191919] border border-[#EFE3D6] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <LayoutList className="h-4 w-4 text-[#285943]" />
+              <LayoutList className="h-4 w-4 text-[#FF5900]" />
               <span>{isBn ? "সহজ তালিকা" : "Simple View"}</span>
             </button>
 
@@ -499,12 +499,12 @@ export function LivingVerandaScene({
                   })
                 }
                 aria-pressed={prefs.ambientSoundEnabled}
-                className="min-h-11 px-3.5 rounded-2xl bg-white/90 text-[#243B30] border border-[#E2D5BE] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-11 px-3.5 rounded-2xl bg-white/90 text-[#191919] border border-[#EFE3D6] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 {prefs.ambientSoundEnabled ? (
-                  <Volume2 className="h-4 w-4 text-[#C65D36]" />
+                  <Volume2 className="h-4 w-4 text-[#FF5900]" />
                 ) : (
-                  <VolumeX className="h-4 w-4 text-[#536451]" />
+                  <VolumeX className="h-4 w-4 text-[#626262]" />
                 )}
                 <span>{isBn ? "বৃষ্টির শব্দ" : "Rain Sound"}</span>
               </button>
@@ -519,9 +519,9 @@ export function LivingVerandaScene({
               }
               aria-pressed={!prefs.animationsEnabled}
               title={isBn ? "দৃশ্যের নড়াচড়া কমান" : "Toggle scene motion"}
-              className="min-h-11 px-3 rounded-2xl bg-white/85 text-[#243B30] border border-[#E2D5BE] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              className="min-h-11 px-3 rounded-2xl bg-white/85 text-[#191919] border border-[#EFE3D6] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
             >
-              <PauseCircle className="h-4 w-4 text-[#285943]" />
+              <PauseCircle className="h-4 w-4 text-[#FF5900]" />
               <span className="hidden sm:inline">
                 {prefs.animationsEnabled
                   ? isBn
@@ -542,17 +542,17 @@ export function LivingVerandaScene({
               type="button"
               data-testid="veranda-unread-letter-banner"
               onClick={() => onNavigate("letters")}
-              className="w-full rounded-[20px] bg-[#FFF8ED]/95 border-2 border-[#E9B65B] px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer shadow-sm"
+              className="w-full rounded-[20px] bg-[#FFF7F0]/95 border-2 border-[#FFBB82] px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer shadow-sm"
             >
-              <span className="flex items-center gap-2.5 text-sm sm:text-base font-bold text-[#243B30]">
-                <Mail className={`h-5 w-5 text-[#C65D36] shrink-0 ${styles.envelopeAnim}`} />
+              <span className="flex items-center gap-2.5 text-sm sm:text-base font-bold text-[#191919]">
+                <Mail className={`h-5 w-5 text-[#FF5900] shrink-0 ${styles.envelopeAnim}`} />
                 <span>
                   {isBn
                     ? `আপনার জন্য ${hub.unreadLettersCount}টি চিঠি এসেছে! পড়তে চাপ দিন।`
                     : `A letter from home has arrived (${hub.unreadLettersCount})! Tap to read.`}
                 </span>
               </span>
-              <span className="text-xs font-extrabold uppercase tracking-wider text-[#C65D36] shrink-0">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-[#FF5900] shrink-0">
                 {isBn ? "খুলুন →" : "Open →"}
               </span>
             </button>
@@ -831,10 +831,10 @@ export function LivingVerandaScene({
                   }
                   className={`${styles.verandaHotspot} absolute ${obj.posClass} min-h-12 px-4 py-2 rounded-full inline-flex items-center gap-2 text-sm font-bold cursor-pointer`}
                 >
-                  <Icon className="h-4 w-4 text-[#C65D36] shrink-0" />
+                  <Icon className="h-4 w-4 text-[#FF5900] shrink-0" />
                   <span>{isBn ? obj.labelBn : obj.labelEn}</span>
                   {obj.badgeCount !== undefined && obj.badgeCount > 0 && (
-                    <span className="min-w-6 h-6 px-1.5 rounded-full bg-[#C65D36] text-white text-xs font-extrabold flex items-center justify-center">
+                    <span className="min-w-6 h-6 px-1.5 rounded-full bg-[#FF5900] text-white text-xs font-extrabold flex items-center justify-center">
                       {obj.badgeCount}
                     </span>
                   )}
@@ -845,7 +845,7 @@ export function LivingVerandaScene({
         </div>
 
         {/* Mobile & Small Tablet Touch-Friendly Object List (Zero Overlap!) */}
-        <div className="md:hidden bg-[#FFF8ED] p-3.5 sm:p-4 border-t border-[#E7DCC8] space-y-2.5">
+        <div className="md:hidden bg-[#FFF7F0] p-3.5 sm:p-4 border-t border-[#EFE3D6] space-y-2.5">
           <div className="flex items-center justify-between gap-2 pb-1">
             <div className="flex items-center gap-2.5">
               <CompanionCharacter
@@ -854,10 +854,10 @@ export function LivingVerandaScene({
                 size="sm"
               />
               <div>
-                <p className="font-bold text-base text-[#243B30]">
+                <p className="font-bold text-base text-[#191919]">
                   {isBn ? compMeta.nameBn : compMeta.nameEn}
                 </p>
-                <p className="text-xs text-[#536451]">
+                <p className="text-xs text-[#626262]">
                   {isBn ? "বারান্দায় আপনার সাথে আছেন" : "Keeping you company on the veranda"}
                 </p>
               </div>
@@ -865,7 +865,7 @@ export function LivingVerandaScene({
             <button
               type="button"
               onClick={onOpenCompanionPrefs}
-              className="min-h-10 px-3 rounded-xl bg-white border border-[#E2D5BE] text-xs font-bold text-[#285943] cursor-pointer"
+              className="min-h-10 px-3 rounded-xl bg-white border border-[#EFE3D6] text-xs font-bold text-[#FF5900] cursor-pointer"
             >
               {isBn ? "বদলান" : "Switch"}
             </button>
@@ -882,18 +882,18 @@ export function LivingVerandaScene({
                     type="button"
                     data-testid={`veranda-mobile-obj-${obj.id}`}
                     onClick={() => onNavigate(obj.target)}
-                    className="min-h-14 rounded-[18px] bg-white border border-[#E2D5BE] hover:border-[#C65D36] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer shadow-xs"
+                    className="min-h-14 rounded-[18px] bg-white border border-[#EFE3D6] hover:border-[#FF5900] px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer shadow-xs"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <span className="h-9 w-9 rounded-xl bg-[#FFF3DF] text-[#285943] flex items-center justify-center shrink-0">
+                      <span className="h-9 w-9 rounded-xl bg-[#FFF3E8] text-[#FF5900] flex items-center justify-center shrink-0">
                         <Icon className="h-5 w-5" />
                       </span>
-                      <span className="text-sm font-bold text-[#243B30] leading-tight break-words">
+                      <span className="text-sm font-bold text-[#191919] leading-tight break-words">
                         {isBn ? obj.labelBn : obj.labelEn}
                       </span>
                     </span>
                     {obj.badgeCount !== undefined && obj.badgeCount > 0 && (
-                      <span className="min-w-6 h-6 px-1.5 rounded-full bg-[#C65D36] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
+                      <span className="min-w-6 h-6 px-1.5 rounded-full bg-[#FF5900] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
                         {obj.badgeCount}
                       </span>
                     )}
@@ -904,8 +904,8 @@ export function LivingVerandaScene({
         </div>
 
         {/* Dynamic Atmosphere Selector Strip (No Location Access Needed) */}
-        <div className="bg-[#FFFDF7] border-t border-[#E7DCC8] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-bold text-[#536451]">
+        <div className="bg-white border-t border-[#EFE3D6] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-bold text-[#626262]">
             {isBn ? "বারান্দার আবহ:" : "Veranda atmosphere:"}
           </span>
           <div className="flex flex-wrap gap-1.5">
@@ -919,8 +919,8 @@ export function LivingVerandaScene({
                   onClick={() => void onUpdatePrefs({ atmosphereOverride: id })}
                   className={`min-h-9 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer border transition-colors ${
                     active
-                      ? "bg-[#285943] text-[#FFF8ED] border-[#285943]"
-                      : "bg-[#FFF8ED] text-[#243B30] border-[#E2D5BE] hover:border-[#285943]"
+                      ? "bg-[#FF5900] text-white border-[#FF5900]"
+                      : "bg-[#FFF7F0] text-[#191919] border-[#EFE3D6] hover:border-[#FF5900]"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />

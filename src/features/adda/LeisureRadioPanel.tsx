@@ -476,40 +476,40 @@ export function LeisureRadioPanel({
 
   return (
     <div className="space-y-5">
-      {/* Illustrated Traditional Bengali Wooden Radio Player */}
-      <section className="rounded-[28px] bg-gradient-to-br from-[#6B4A35] via-[#7A573F] to-[#573A28] text-[#FFF8ED] p-5 sm:p-7 shadow-lg border-2 border-[#4B3222]">
+      {/* Warm White & Shongi Orange Tabletop Radio Player */}
+      <section className="rounded-[28px] bg-gradient-to-br from-[#FF8A42] via-[#FF6E24] to-[#FF5900] text-white p-5 sm:p-7 shadow-[0_14px_34px_rgba(255,89,0,0.24)] border border-[#FF9E61]">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-5">
-          {/* Radio Speaker Grille + Title */}
+          {/* Crisp White Speaker Grille + Title */}
           <div className="flex items-center gap-4 min-w-0">
-            <div className="w-20 h-20 rounded-[20px] bg-[#3E281B] border-2 border-[#E9B65B]/60 p-2.5 flex flex-col justify-between shrink-0">
+            <div className="w-20 h-20 rounded-[20px] bg-white/95 border border-white/80 p-2.5 flex flex-col justify-between shrink-0 shadow-sm">
               <div className="space-y-1.5">
-                <div className="h-1.5 rounded-full bg-[#E9B65B]/55" />
-                <div className="h-1.5 rounded-full bg-[#E9B65B]/40" />
-                <div className="h-1.5 rounded-full bg-[#E9B65B]/55" />
-                <div className="h-1.5 rounded-full bg-[#E9B65B]/40" />
+                <div className="h-1.5 rounded-full bg-[#FF8A42]/60" />
+                <div className="h-1.5 rounded-full bg-[#FFBB82]/70" />
+                <div className="h-1.5 rounded-full bg-[#FF8A42]/60" />
+                <div className="h-1.5 rounded-full bg-[#FFBB82]/70" />
               </div>
               <div className="flex items-center justify-between">
                 <span
                   className={`w-2.5 h-2.5 rounded-full ${
-                    isPlaying ? "bg-[#E9B65B]" : "bg-[#9A7A63]"
+                    isPlaying ? "bg-[#FF5900]" : "bg-[#D1C6BC]"
                   }`}
                 />
-                <Radio className="w-4 h-4 text-[#E9B65B]" />
+                <Radio className="w-4 h-4 text-[#FF5900]" />
               </div>
             </div>
 
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[13px] font-bold uppercase tracking-wider text-[#F4D08B]">
+                <span className="text-[13px] font-bold uppercase tracking-wider text-white/90">
                   {isBn ? "অবসর রেডিও" : "Oboshor Radio"}
                 </span>
                 {activeItem.sourceKind === "ai" && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#285943] text-[#FFF8ED] text-[12px] font-semibold">
+                  <span className="px-2.5 py-0.5 rounded-full bg-white text-[#FF5900] text-[12px] font-bold">
                     {isBn ? "AI গল্প" : "AI Story"}
                   </span>
                 )}
                 {activeItem.sourceKind === "family" && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#C65D36] text-[#FFF8ED] text-[12px] font-semibold">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#191919] text-white text-[12px] font-semibold">
                     {isBn
                       ? `পরিবারের কণ্ঠ · ${activeItem.authorLabel ?? ""}`
                       : `Family Voice · ${activeItem.authorLabel ?? ""}`}
@@ -517,11 +517,11 @@ export function LeisureRadioPanel({
                 )}
               </div>
               <h2
-                className={`${styles.headingSerif} text-[24px] sm:text-[28px] font-bold text-[#FFFDF7] mt-0.5 truncate`}
+                className={`${styles.headingSerif} text-[24px] sm:text-[28px] font-bold text-white mt-0.5 truncate`}
               >
                 {isBn ? activeItem.titleBn : activeItem.titleEn}
               </h2>
-              <p className="text-[15px] text-[#F5E7CF] line-clamp-2 mt-1">
+              <p className="text-[15px] text-white/90 line-clamp-2 mt-1">
                 {isBn ? activeItem.bodyBn : activeItem.bodyEn}
               </p>
             </div>
@@ -533,7 +533,7 @@ export function LeisureRadioPanel({
               type="button"
               onClick={() => stepTrack(-1)}
               aria-label={isBn ? "আগেরটি" : "Previous"}
-              className="w-12 h-12 rounded-full bg-[#4A3122] hover:bg-[#3B261A] flex items-center justify-center border border-[#E9B65B]/35"
+              className="w-12 h-12 rounded-full bg-white/18 hover:bg-white/28 flex items-center justify-center border border-white/30 cursor-pointer"
             >
               <SkipBack className="w-5 h-5" />
             </button>
@@ -543,7 +543,7 @@ export function LeisureRadioPanel({
                 isPlaying ? stopAllAudio() : playItem(activeItem)
               }
               aria-label={isPlaying ? (isBn ? "থামান" : "Pause") : (isBn ? "চালু করুন" : "Play")}
-              className="min-h-[56px] px-6 rounded-full bg-[#E9B65B] hover:bg-[#F3C570] text-[#243B30] font-bold text-[18px] inline-flex items-center gap-2 shadow-md"
+              className="min-h-[56px] px-6 rounded-full bg-white hover:bg-[#FFF6EE] text-[#FF5900] font-bold text-[18px] inline-flex items-center gap-2 shadow-md cursor-pointer"
             >
               {isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
               <span>
@@ -560,7 +560,7 @@ export function LeisureRadioPanel({
               type="button"
               onClick={() => stepTrack(1)}
               aria-label={isBn ? "পরেরটি" : "Next"}
-              className="w-12 h-12 rounded-full bg-[#4A3122] hover:bg-[#3B261A] flex items-center justify-center border border-[#E9B65B]/35"
+              className="w-12 h-12 rounded-full bg-white/18 hover:bg-white/28 flex items-center justify-center border border-white/30 cursor-pointer"
             >
               <SkipForward className="w-5 h-5" />
             </button>
@@ -568,7 +568,7 @@ export function LeisureRadioPanel({
               type="button"
               onClick={() => playItem(activeItem)}
               aria-label={isBn ? "আবার শুনুন" : "Replay"}
-              className="w-12 h-12 rounded-full bg-[#4A3122] hover:bg-[#3B261A] flex items-center justify-center border border-[#E9B65B]/35"
+              className="w-12 h-12 rounded-full bg-white/18 hover:bg-white/28 flex items-center justify-center border border-white/30 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -581,10 +581,10 @@ export function LeisureRadioPanel({
                 })
               }
               aria-label={isBn ? "পছন্দে রাখুন" : "Toggle favorite"}
-              className={`w-12 h-12 rounded-full flex items-center justify-center border ${
+              className={`w-12 h-12 rounded-full flex items-center justify-center border cursor-pointer ${
                 favoriteIds.has(activeItem.id)
-                  ? "bg-[#C65D36] border-[#F4D08B] text-[#FFFDF7]"
-                  : "bg-[#4A3122] border-[#E9B65B]/35 text-[#F5E7CF]"
+                  ? "bg-white border-white text-[#FF5900]"
+                  : "bg-white/18 border-white/30 text-white"
               }`}
             >
               <Heart className="w-5 h-5" />
@@ -593,17 +593,17 @@ export function LeisureRadioPanel({
         </div>
 
         {/* Progress Bar + Speed, Volume & Sleep Timer */}
-        <div className="mt-5 pt-4 border-t border-[#FFF8ED]/15 space-y-3">
-          <div className="h-2 rounded-full bg-[#3E281B] overflow-hidden">
+        <div className="mt-5 pt-4 border-t border-white/25 space-y-3">
+          <div className="h-2 rounded-full bg-white/25 overflow-hidden">
             <div
-              className="h-full bg-[#E9B65B] transition-all duration-300"
+              className="h-full bg-white transition-all duration-300"
               style={{ width: `${progressPct}%` }}
             />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 text-[14px]">
             <div className="flex items-center gap-2">
-              <span className="text-[#F4D08B] font-semibold">
+              <span className="text-white/90 font-semibold">
                 {isBn ? "গতি:" : "Speed:"}
               </span>
               {[0.8, 0.95, 1.15].map((s) => (
@@ -611,10 +611,10 @@ export function LeisureRadioPanel({
                   key={s}
                   type="button"
                   onClick={() => setSpeed(s)}
-                  className={`px-2.5 py-1 rounded-full font-semibold ${
+                  className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
                     speed === s
-                      ? "bg-[#E9B65B] text-[#243B30]"
-                      : "bg-[#4A3122] text-[#F5E7CF]"
+                      ? "bg-white text-[#FF5900]"
+                      : "bg-white/18 text-white"
                   }`}
                 >
                   {s === 0.8 ? "0.8×" : s === 0.95 ? "1×" : "1.2×"}
@@ -622,8 +622,8 @@ export function LeisureRadioPanel({
               ))}
             </div>
 
-            <label className="flex items-center gap-2 text-[#F5E7CF]">
-              <Volume2 className="w-4 h-4 text-[#F4D08B]" />
+            <label className="flex items-center gap-2 text-white">
+              <Volume2 className="w-4 h-4 text-white" />
               <input
                 type="range"
                 min={0.2}
@@ -632,13 +632,13 @@ export function LeisureRadioPanel({
                 value={volume}
                 onChange={(e) => setVolume(Number(e.target.value))}
                 aria-label={isBn ? "শব্দের মাত্রা" : "Volume"}
-                className="w-24 accent-[#E9B65B]"
+                className="w-24 accent-white"
               />
             </label>
 
             <div className="flex items-center gap-1.5">
-              <Moon className="w-4 h-4 text-[#F4D08B]" />
-              <span className="text-[#F4D08B] font-semibold">
+              <Moon className="w-4 h-4 text-white" />
+              <span className="text-white/90 font-semibold">
                 {isBn ? "ঘুমের টাইমার:" : "Sleep:"}
               </span>
               {[0, 5, 15, 30].map((m) => (
@@ -646,10 +646,10 @@ export function LeisureRadioPanel({
                   key={m}
                   type="button"
                   onClick={() => applySleepTimer(m)}
-                  className={`px-2.5 py-1 rounded-full font-semibold ${
+                  className={`px-2.5 py-1 rounded-full font-semibold cursor-pointer ${
                     sleepMinutes === m
-                      ? "bg-[#E9B65B] text-[#243B30]"
-                      : "bg-[#4A3122] text-[#F5E7CF]"
+                      ? "bg-white text-[#FF5900]"
+                      : "bg-white/18 text-white"
                   }`}
                 >
                   {m === 0 ? (isBn ? "বন্ধ" : "Off") : `${m}m`}
@@ -662,7 +662,7 @@ export function LeisureRadioPanel({
 
       {/* Full Readable Text of Current Selection */}
       <div className={`${styles.verandaCard} rounded-[24px] p-5 sm:p-6`}>
-        <p className="text-[18px] sm:text-[20px] text-[#243B30] leading-relaxed">
+        <p className="text-[18px] sm:text-[20px] text-[#191919] leading-relaxed">
           {isBn ? activeItem.bodyBn : activeItem.bodyEn}
         </p>
       </div>
@@ -674,10 +674,10 @@ export function LeisureRadioPanel({
             key={cat.id}
             type="button"
             onClick={() => setCategory(cat.id)}
-            className={`min-h-[46px] px-4 rounded-full text-[16px] font-semibold border transition-colors ${
+            className={`min-h-[46px] px-4 rounded-full text-[16px] font-semibold border transition-colors cursor-pointer ${
               category === cat.id
-                ? "bg-[#285943] text-[#FFF8ED] border-[#285943]"
-                : "bg-[#FFFDF7] text-[#243B30] border-[#E7DCC8] hover:border-[#C65D36]"
+                ? "bg-[#FF5900] text-white border-[#FF5900] shadow-xs"
+                : "bg-white text-[#191919] border-[#EAEAEA] hover:border-[#FF8A42]"
             }`}
           >
             {isBn ? cat.bn : cat.en}
@@ -695,29 +695,29 @@ export function LeisureRadioPanel({
                 key={item.id}
                 className={`rounded-[22px] p-5 border-2 flex flex-col justify-between gap-3 ${
                   selected
-                    ? "bg-[#FFFDF7] border-[#C65D36]"
-                    : "bg-[#FFFDF7]/90 border-[#E7DCC8]"
+                    ? "bg-[#FFF7F0] border-[#FF5900]"
+                    : "bg-white border-[#EAEAEA]"
                 }`}
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
                     <h3
-                      className={`${styles.headingSerif} text-[21px] font-bold text-[#243B30]`}
+                      className={`${styles.headingSerif} text-[21px] font-bold text-[#191919]`}
                     >
                       {isBn ? item.titleBn : item.titleEn}
                     </h3>
                     {favoriteIds.has(item.id) && (
-                      <Heart className="w-4 h-4 fill-[#C65D36] text-[#C65D36] shrink-0" />
+                      <Heart className="w-4 h-4 fill-[#FF5900] text-[#FF5900] shrink-0" />
                     )}
                   </div>
-                  <p className="text-[16px] text-[#536451] mt-1 line-clamp-2">
+                  <p className="text-[16px] text-[#626262] mt-1 line-clamp-2">
                     {isBn ? item.bodyBn : item.bodyEn}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => playItem(item)}
-                  className={`${styles.forestBtn} self-start min-h-[46px] px-5 rounded-2xl text-[16px] font-semibold inline-flex items-center gap-2`}
+                  className={`${styles.forestBtn} self-start min-h-[46px] px-5 rounded-2xl text-[16px] font-semibold inline-flex items-center gap-2 cursor-pointer`}
                 >
                   <Play className="w-4 h-4" />
                   <span>{isBn ? "শুনুন" : "Listen Now"}</span>
@@ -726,7 +726,7 @@ export function LeisureRadioPanel({
             );
           })
         ) : (
-          <div className="md:col-span-2 rounded-[22px] bg-[#FFFDF7] border border-[#E7DCC8] p-6 text-center text-[17px] text-[#536451]">
+          <div className="md:col-span-2 rounded-[22px] bg-white border border-[#EAEAEA] p-6 text-center text-[17px] text-[#626262]">
             {isBn
               ? "এখনো পরিবারের কোনো কণ্ঠ রেকর্ডিং যুক্ত হয়নি। 'স্মৃতির অ্যালবাম' বা 'আজকের চিঠি' থেকে কণ্ঠবার্তা এলে এখানে শোনা যাবে।"
               : "No family voice recordings yet. Voice stories from the Photo Album and voice letters will appear here."}
@@ -739,8 +739,8 @@ export function LeisureRadioPanel({
         onSubmit={handleRequestAiStory}
         className={`${styles.paperSurface} rounded-[24px] p-5 space-y-3`}
       >
-        <div className="flex items-center gap-2 text-[#285943] font-bold text-[17px]">
-          <Sparkles className="w-5 h-5 text-[#C65D36]" />
+        <div className="flex items-center gap-2 text-[#191919] font-bold text-[17px]">
+          <Sparkles className="w-5 h-5 text-[#FF5900]" />
           <span>
             {isBn
               ? "মনের মতো নতুন বাংলা গল্প শুনুন (AI গল্পকার)"
@@ -757,7 +757,7 @@ export function LeisureRadioPanel({
                 ? "যেমন: একটা বর্ষার গ্রামের গল্প শোনাও..."
                 : "e.g. Tell me a gentle rainy village story..."
             }
-            className="flex-1 min-h-[52px] rounded-2xl bg-[#FFFDF7] border border-[#E7DCC8] px-4 text-[17px] text-[#243B30]"
+            className="flex-1 min-h-[52px] rounded-2xl bg-white border border-[#EAEAEA] px-4 text-[17px] text-[#191919]"
           />
           <button
             type="submit"

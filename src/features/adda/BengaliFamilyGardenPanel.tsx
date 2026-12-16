@@ -228,13 +228,13 @@ export function BengaliFamilyGardenPanel({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs sm:text-sm font-bold text-[#285943]">
+          <p className="text-xs sm:text-sm font-bold text-[#FF5900]">
             {isBn ? "আমাদের বাগান" : "Our Shared Family Garden"}
           </p>
-          <h2 className={`${styles.headingSerif} text-2xl sm:text-3xl font-bold text-[#243B30]`}>
+          <h2 className={`${styles.headingSerif} text-2xl sm:text-3xl font-bold text-[#191919]`}>
             {isBn ? "সবাই মিলে গড়ে তুলি ফুলের বাগান" : "Growing Bengali Flowers Together"}
           </h2>
-          <p className="text-sm sm:text-base text-[#536451] mt-1">
+          <p className="text-sm sm:text-base text-[#626262] mt-1">
             {isBn
               ? "কোনো দিন ব্যস্ত থাকলেও গাছ কখনো শুকিয়ে যাবে না — যখন ইচ্ছা পানি দিন ও ফুল লাগান।"
               : "Plants never wither if a day is missed — visit, water, and share notes anytime."}
@@ -246,9 +246,9 @@ export function BengaliFamilyGardenPanel({
           data-testid="garden-send-butterfly-btn"
           disabled={busy}
           onClick={() => void runAction("send_butterfly")}
-          className="min-h-12 px-4 rounded-2xl bg-[#FFF3DF] border border-[#E9B65B] text-sm font-bold text-[#73533E] inline-flex items-center gap-1.5 cursor-pointer"
+          className="min-h-12 px-4 rounded-2xl bg-[#FFF3E8] border border-[#FFBB82] text-sm font-bold text-[#C84400] inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <Sparkles className="h-4 w-4 text-[#C65D36]" />
+          <Sparkles className="h-4 w-4 text-[#FF5900]" />
           <span>
             {isBn
               ? `প্রজাপতি পাঠান (${garden.butterfliesCount})`
@@ -258,7 +258,7 @@ export function BengaliFamilyGardenPanel({
       </div>
 
       {feedback && (
-        <p role="status" className="rounded-2xl bg-[#DCE9D8] px-4 py-3 text-sm font-bold text-[#243B30]">
+        <p role="status" className="rounded-2xl bg-[#FFF1E6] px-4 py-3 text-sm font-bold text-[#191919]">
           {feedback}
         </p>
       )}
@@ -271,7 +271,7 @@ export function BengaliFamilyGardenPanel({
             (_, idx) => (
               <span
                 key={idx}
-                className={`inline-block h-4 w-6 rounded-full bg-[#E9B65B]/80 border border-[#C65D36] ${styles.butterflyAnim}`}
+                className={`inline-block h-4 w-6 rounded-full bg-[#E9B65B]/80 border border-[#FF5900] ${styles.butterflyAnim}`}
                 style={{ animationDelay: `${idx * 700}ms` }}
               />
             )
@@ -280,8 +280,8 @@ export function BengaliFamilyGardenPanel({
 
         {garden.plants.length === 0 ? (
           <div className="h-[240px] flex flex-col items-center justify-center text-center gap-2">
-            <Flower2 className="h-12 w-12 text-[#285943]" />
-            <p className={`${styles.headingSerif} text-xl font-bold text-[#243B30]`}>
+            <Flower2 className="h-12 w-12 text-[#FF5900]" />
+            <p className={`${styles.headingSerif} text-xl font-bold text-[#191919]`}>
               {isBn
                 ? "চলুন, আজ আমাদের বাগানে প্রথম ফুলটি লাগাই।"
                 : "Let us plant the first flower in our family garden today."}
@@ -312,8 +312,8 @@ export function BengaliFamilyGardenPanel({
                   <span
                     className={`mt-0.5 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
                       isSelected
-                        ? "bg-[#285943] text-white border-[#285943]"
-                        : "bg-white/95 text-[#243B30] border-[#D8E5D4]"
+                        ? "bg-[#FF5900] text-white border-[#FF5900]"
+                        : "bg-white/95 text-[#191919] border-[#D8E5D4]"
                     }`}
                   >
                     {isBn ? meta.bn : meta.en}
@@ -327,20 +327,20 @@ export function BengaliFamilyGardenPanel({
 
       {/* Selected Plant Detail & Water Action */}
       {selectedPlant && (
-        <div className="rounded-[22px] bg-white border border-[#E7DCC8] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="rounded-[22px] bg-white border border-[#EFE3D6] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1 min-w-0">
-            <p className="text-lg font-bold text-[#243B30]">
+            <p className="text-lg font-bold text-[#191919]">
               {isBn
                 ? BENGALI_FLOWERS.find((f) => f.id === selectedPlant.variety)?.bn
                 : BENGALI_FLOWERS.find((f) => f.id === selectedPlant.variety)?.en}{" "}
               ·{" "}
-              <span className="text-[#285943]">
+              <span className="text-[#FF5900]">
                 {isBn
                   ? STAGE_LABELS[selectedPlant.growthStage].bn
                   : STAGE_LABELS[selectedPlant.growthStage].en}
               </span>
             </p>
-            <p className="text-sm text-[#536451]">
+            <p className="text-sm text-[#626262]">
               {isBn
                 ? `লাগিয়েছেন: ${selectedPlant.plantedByName} · পানি দেওয়া হয়েছে ${selectedPlant.waterCount} বার`
                 : `Planted by ${selectedPlant.plantedByName} · Watered ${selectedPlant.waterCount} time(s)`}
@@ -351,7 +351,7 @@ export function BengaliFamilyGardenPanel({
                 : ""}
             </p>
             {selectedPlant.noteText && (
-              <p className="text-sm font-semibold text-[#73533E] bg-[#FFF8ED] rounded-xl px-3 py-1.5 inline-block mt-1">
+              <p className="text-sm font-semibold text-[#C84400] bg-[#FFF7F0] rounded-xl px-3 py-1.5 inline-block mt-1">
                 “{selectedPlant.noteText}”
               </p>
             )}
@@ -382,8 +382,8 @@ export function BengaliFamilyGardenPanel({
       )}
 
       {/* Flower Variety Selector + Optional Short Message / Voice Note + Plant Button */}
-      <div className="rounded-[24px] bg-white border border-[#E7DCC8] p-5 space-y-4">
-        <h3 className={`${styles.headingSerif} text-xl font-bold text-[#243B30]`}>
+      <div className="rounded-[24px] bg-white border border-[#EFE3D6] p-5 space-y-4">
+        <h3 className={`${styles.headingSerif} text-xl font-bold text-[#191919]`}>
           {isBn ? "বাগানে নতুন ফুল লাগান" : "Plant a Bengali Flower"}
         </h3>
 
@@ -398,15 +398,15 @@ export function BengaliFamilyGardenPanel({
                 onClick={() => setSelectedVariety(fl.id)}
                 className={`min-h-14 rounded-2xl px-3 py-2.5 border-2 flex items-center gap-2.5 text-left cursor-pointer transition-all ${
                   active
-                    ? "bg-[#FFF8ED] border-[#C65D36]"
-                    : "bg-[#FFFDF7] border-[#E7DCC8] hover:border-[#285943]"
+                    ? "bg-[#FFF7F0] border-[#FF5900]"
+                    : "bg-white border-[#EFE3D6] hover:border-[#FF5900]"
                 }`}
               >
                 <span
                   className="h-6 w-6 rounded-full shrink-0 border border-[#73533E]/25"
                   style={{ backgroundColor: fl.petal }}
                 />
-                <span className="text-sm sm:text-base font-bold text-[#243B30]">
+                <span className="text-sm sm:text-base font-bold text-[#191919]">
                   {isBn ? fl.bn : fl.en}
                 </span>
               </button>
@@ -423,7 +423,7 @@ export function BengaliFamilyGardenPanel({
                 ? "ফুল বা পানির সাথে ছোট্ট বার্তা (ঐচ্ছিক)"
                 : "Optional warm note with your flower or watering..."
             }
-            className="flex-1 min-h-12 rounded-xl bg-[#FFF8ED] border border-[#E2D5BE] px-4 text-base"
+            className="flex-1 min-h-12 rounded-xl bg-[#FFF7F0] border border-[#EFE3D6] px-4 text-base"
           />
           {recording ? (
             <button
@@ -438,7 +438,7 @@ export function BengaliFamilyGardenPanel({
             <button
               type="button"
               onClick={() => void startVoiceNote()}
-              className="min-h-12 px-4 rounded-xl bg-[#FFF3DF] border border-[#E9B65B] text-sm font-bold text-[#73533E] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="min-h-12 px-4 rounded-xl bg-[#FFF3E8] border border-[#FFBB82] text-sm font-bold text-[#C84400] inline-flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Mic className="h-4 w-4" />
               <span>{isBn ? "ভয়েস নোট" : "Voice note"}</span>
@@ -462,20 +462,20 @@ export function BengaliFamilyGardenPanel({
 
       {/* Family Garden Activity Log */}
       {garden.contributions.length > 0 && (
-        <div className="rounded-[24px] bg-white border border-[#E7DCC8] p-5 space-y-3">
-          <h3 className="font-bold text-lg text-[#243B30]">
+        <div className="rounded-[24px] bg-white border border-[#EFE3D6] p-5 space-y-3">
+          <h3 className="font-bold text-lg text-[#191919]">
             {isBn ? "বাগানে পরিবারের ভালোবাসা" : "Recent Family Garden Activity"}
           </h3>
           <div className="space-y-2">
             {garden.contributions.slice(0, 6).map((c) => (
               <div
                 key={c.id}
-                className="rounded-2xl bg-[#FFF8ED] border border-[#E7DCC8] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm"
+                className="rounded-2xl bg-[#FFF7F0] border border-[#EFE3D6] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm"
               >
                 <div>
-                  <p className="font-bold text-[#243B30]">
+                  <p className="font-bold text-[#191919]">
                     {c.actorName}{" "}
-                    <span className="font-normal text-[#536451]">
+                    <span className="font-normal text-[#626262]">
                       {c.actionKind === "water"
                         ? isBn
                           ? "বাগানে পানি দিয়েছেন।"
@@ -490,7 +490,7 @@ export function BengaliFamilyGardenPanel({
                     </span>
                   </p>
                   {c.messageText && (
-                    <p className="text-xs sm:text-sm text-[#73533E] mt-0.5">
+                    <p className="text-xs sm:text-sm text-[#C84400] mt-0.5">
                       “{c.messageText}”
                     </p>
                   )}
@@ -502,9 +502,9 @@ export function BengaliFamilyGardenPanel({
                       const a = new Audio(c.voiceNoteUrl!);
                       void a.play().catch(() => {});
                     }}
-                    className="min-h-10 px-3 rounded-xl bg-white border border-[#E2D5BE] text-xs font-bold text-[#285943] inline-flex items-center gap-1 cursor-pointer"
+                    className="min-h-10 px-3 rounded-xl bg-white border border-[#EFE3D6] text-xs font-bold text-[#FF5900] inline-flex items-center gap-1 cursor-pointer"
                   >
-                    <Volume2 className="h-4 w-4 text-[#C65D36]" />
+                    <Volume2 className="h-4 w-4 text-[#FF5900]" />
                     <span>{isBn ? "শুনুন" : "Listen"}</span>
                   </button>
                 )}

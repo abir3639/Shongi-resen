@@ -73,18 +73,18 @@ export function GameLayout({
               stopBanglaSpeech();
               onExit();
             }}
-            className="min-h-[48px] px-4 rounded-2xl bg-[#FFF8ED] border border-[#E7DCC8] text-[#243B30] font-semibold inline-flex items-center gap-2 hover:border-[#C65D36] shrink-0"
+            className="min-h-[48px] px-4 rounded-2xl bg-[#FFF6EE] border border-[#F2DEC9] text-[#191919] font-semibold inline-flex items-center gap-2 hover:border-[#FF5900] shrink-0 cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="w-4 h-4 text-[#FF5900]" />
             <span>{isBn ? "উঠান" : "Courtyard"}</span>
           </button>
           <div className="min-w-0">
             <h2
-              className={`${styles.headingSerif} text-[22px] sm:text-[26px] font-bold text-[#243B30] truncate`}
+              className={`${styles.headingSerif} text-[22px] sm:text-[26px] font-bold text-[#191919] truncate`}
             >
               {isBn ? titleBn : titleEn}
             </h2>
-            <p className="text-[14px] text-[#536451] truncate">
+            <p className="text-[14px] text-[#626262] truncate">
               {isBn ? subtitleBn : subtitleEn}
             </p>
           </div>
@@ -92,14 +92,14 @@ export function GameLayout({
 
         <div className="flex flex-wrap items-center gap-2">
           {scoreLabel && (
-            <span className="px-3.5 py-2 rounded-full bg-[#DCE9D8] text-[#243B30] text-[15px] font-semibold">
+            <span className="px-3.5 py-2 rounded-full bg-[#FFF1E6] text-[#C84400] text-[15px] font-semibold border border-[#FFD8B8]">
               {scoreLabel}
             </span>
           )}
           <button
             type="button"
             onClick={speakInstructions}
-            className="min-h-[48px] px-3.5 rounded-2xl bg-[#FFF8ED] border border-[#E7DCC8] text-[#285943] text-[15px] font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[48px] px-3.5 rounded-2xl bg-[#FFF6EE] border border-[#F2DEC9] text-[#C84400] text-[15px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             title={isBn ? "নির্দেশনা শুনুন" : "Listen to instructions"}
           >
             <Volume2 className="w-4 h-4" />
@@ -110,10 +110,10 @@ export function GameLayout({
           <button
             type="button"
             onClick={() => setShowTutorial((v) => !v)}
-            className={`min-h-[48px] px-3.5 rounded-2xl border text-[15px] font-semibold inline-flex items-center gap-1.5 ${
+            className={`min-h-[48px] px-3.5 rounded-2xl border text-[15px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
               showTutorial
-                ? "bg-[#285943] text-[#FFF8ED] border-[#285943]"
-                : "bg-[#FFF8ED] text-[#243B30] border-[#E7DCC8]"
+                ? "bg-[#FF5900] text-white border-[#FF5900]"
+                : "bg-white text-[#191919] border-[#EAEAEA] hover:border-[#FF8A42]"
             }`}
           >
             <BookOpen className="w-4 h-4" />
@@ -123,16 +123,16 @@ export function GameLayout({
             <button
               type="button"
               onClick={onHint}
-              className="min-h-[48px] px-3.5 rounded-2xl bg-[#FFF8ED] border border-[#E9B65B] text-[#73533E] text-[15px] font-semibold inline-flex items-center gap-1.5"
+              className="min-h-[48px] px-3.5 rounded-2xl bg-[#FFF6EE] border border-[#FFBB82] text-[#C84400] text-[15px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Lightbulb className="w-4 h-4 text-[#C65D36]" />
+              <Lightbulb className="w-4 h-4 text-[#FF5900]" />
               <span>{isBn ? "সাহায্য" : "Hint"}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setPaused((p) => !p)}
-            className="min-h-[48px] px-3.5 rounded-2xl bg-[#FFF8ED] border border-[#E7DCC8] text-[#243B30] text-[15px] font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[48px] px-3.5 rounded-2xl bg-white border border-[#EAEAEA] hover:border-[#FF8A42] text-[#191919] text-[15px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
             {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
             <span className="hidden sm:inline">
@@ -151,7 +151,7 @@ export function GameLayout({
               setPaused(false);
               onRestart();
             }}
-            className="min-h-[48px] px-3.5 rounded-2xl bg-[#FFF8ED] border border-[#E7DCC8] text-[#243B30] text-[15px] font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[48px] px-3.5 rounded-2xl bg-white border border-[#EAEAEA] hover:border-[#FF8A42] text-[#191919] text-[15px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
             <span className="hidden sm:inline">
@@ -178,10 +178,10 @@ export function GameLayout({
               key={opt.id}
               type="button"
               onClick={() => onDifficultyChange(opt.id)}
-              className={`min-h-[42px] px-4 rounded-full text-[15px] font-semibold border transition-colors ${
+              className={`min-h-[42px] px-4 rounded-full text-[15px] font-semibold border transition-colors cursor-pointer ${
                 difficulty === opt.id
-                  ? "bg-[#285943] text-[#FFF8ED] border-[#285943]"
-                  : "bg-[#FFFDF7] text-[#243B30] border-[#E7DCC8]"
+                  ? "bg-[#FF5900] text-white border-[#FF5900]"
+                  : "bg-white text-[#191919] border-[#EAEAEA] hover:border-[#FF8A42]"
               }`}
             >
               {isBn ? opt.bn : opt.en}
@@ -192,8 +192,8 @@ export function GameLayout({
 
       {/* Tutorial Box */}
       {showTutorial && (
-        <div className="rounded-[20px] bg-[#FFFDF7] border-2 border-[#E9B65B] p-4 sm:p-5 text-[17px] text-[#243B30] leading-relaxed">
-          <p className="font-bold text-[#285943] mb-1">
+        <div className="rounded-[20px] bg-white border-2 border-[#FFBB82] p-4 sm:p-5 text-[17px] text-[#191919] leading-relaxed">
+          <p className="font-bold text-[#FF5900] mb-1">
             {isBn ? "কীভাবে খেলবেন" : "How to play"}
           </p>
           <p>{isBn ? tutorialBn : tutorialEn}</p>
@@ -204,7 +204,7 @@ export function GameLayout({
       {encouragement && (
         <div
           aria-live="polite"
-          className="rounded-[20px] bg-[#DCE9D8]/80 border border-[#B7D2B0] px-4 py-3 text-[17px] font-medium text-[#243B30]"
+          className="rounded-[20px] bg-[#FFF5EC] border border-[#FFD8B8] px-4 py-3 text-[17px] font-medium text-[#191919]"
         >
           {encouragement}
         </div>
