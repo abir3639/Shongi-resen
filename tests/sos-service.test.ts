@@ -45,7 +45,7 @@ afterAll(() => {
 
 describe("trustworthy SOS flow", () => {
   it("creates incident immediately without GPS/HR/recipients, isolates Test Mode, tracks explicit GPS/HR, and prevents stale notifications on cancel", async () => {
-    const { profile: ma } = createAccountLocal({
+    const { profile: ma } = await createAccountLocal({
       email: "sos-ma@example.com",
       password: "Password123!",
       role: "guardian",
@@ -53,7 +53,7 @@ describe("trustworthy SOS flow", () => {
       displayName: "Ma",
     });
 
-    const { profile: daughter } = createAccountLocal({
+    const { profile: daughter } = await createAccountLocal({
       email: "sos-daughter@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -61,7 +61,7 @@ describe("trustworthy SOS flow", () => {
       displayName: "Farah",
     });
 
-    const { profile: sibling } = createAccountLocal({
+    const { profile: sibling } = await createAccountLocal({
       email: "sos-son@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -84,23 +84,23 @@ describe("trustworthy SOS flow", () => {
     // Accidental cancellation clears active SOS
     const cancelled = await cancelSosIncident(ma, unconnected.incident.id);
     expect(cancelled.status).toBe("cancelled");
-    expect(getActiveSosForGuardian(ma.id)).toBeNull();
+    expect(await getActiveSosForGuardian(ma.id)).toBeNull();
 
     // Connect Daughter + Sibling (Sibling approved WITHOUT emergency grant!)
-    const inv1 = createPoolInvitation(ma, {
+    const inv1 = await createPoolInvitation(ma, {
       intendedRole: "caregiver",
       isBound: true,
       poolNameIfCreating: "Salma Family",
     });
     await redeemInvitation(daughter, { token: inv1.rawToken });
 
-    const inv2 = createPoolInvitation(ma, {
+    const inv2 = await createPoolInvitation(ma, {
       intendedRole: "caregiver",
       isBound: true,
     });
     await redeemInvitation(sibling, { token: inv2.rawToken });
 
-    const grants = listGrantsForUser(ma);
+    const grants = await listGrantsForUser(ma);
     const daughterGrant = grants.find((g) => g.caregiverId === daughter.id)!;
     const siblingGrant = grants.find((g) => g.caregiverId === sibling.id)!;
 
@@ -117,17 +117,17 @@ describe("trustworthy SOS flow", () => {
     const testSos = await triggerSosIncident(ma, { isTest: true });
     expect(testSos.incident.isTest).toBe(true);
     expect(testSos.incident.notifiedRecipientCount).toBe(0);
-    expect(listActiveSosForCaregiver(daughter.id)).toHaveLength(0);
+    expect(await listActiveSosForCaregiver(daughter.id)).toHaveLength(0);
     await cancelSosIncident(ma, testSos.incident.id);
 
     // 3. Real SOS notifies only approved emergency recipient (Daughter, not Sibling)
     const realSos = await triggerSosIncident(ma, { isTest: false });
     expect(realSos.incident.notifiedRecipientCount).toBe(1);
-    expect(listActiveSosForCaregiver(daughter.id)).toHaveLength(1);
-    expect(listActiveSosForCaregiver(sibling.id)).toHaveLength(0);
+    expect(await listActiveSosForCaregiver(daughter.id)).toHaveLength(1);
+    expect(await listActiveSosForCaregiver(sibling.id)).toHaveLength(0);
 
     // Explicit GPS & Heart Rate samples attach cleanly
-    const loc = appendSosLocationSample(ma, realSos.incident.id, {
+    const loc = await appendSosLocationSample(ma, realSos.incident.id, {
       source: "live_gps",
       lat: 23.7937,
       lng: 90.4066,
@@ -135,7 +135,7 @@ describe("trustworthy SOS flow", () => {
     });
     expect(loc.lat).toBe(23.7937);
 
-    const hr = recordHeartRateSample(ma, {
+    const hr = await recordHeartRateSample(ma, {
       incidentId: realSos.incident.id,
       bpm: 112,
       source: "bluetooth_hr",
@@ -161,11 +161,11 @@ describe("trustworthy SOS flow", () => {
     // Caregiver resolves incident -> stops updates cleanly
     const resolved = await resolveSosIncident(daughter, realSos.incident.id);
     expect(resolved.status).toBe("resolved");
-    expect(listActiveSosForCaregiver(daughter.id)).toHaveLength(0);
+    expect(await listActiveSosForCaregiver(daughter.id)).toHaveLength(0);
 
     // Expired GPS sample purge test on an active incident + immediate cleanup on resolve
     const sosForPurge = await triggerSosIncident(ma, { isTest: false });
-    const expLoc = appendSosLocationSample(ma, sosForPurge.incident.id, {
+    const expLoc = await appendSosLocationSample(ma, sosForPurge.incident.id, {
       source: "live_gps",
       lat: 23.81,
       lng: 90.41,

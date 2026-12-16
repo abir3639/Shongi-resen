@@ -17,7 +17,7 @@ const PrefSchema = z.object({
 export async function GET() {
   try {
     const user = await requireServerSession();
-    return jsonOk({ preferences: getNotificationPreferences(user.id) });
+    return jsonOk({ preferences: await getNotificationPreferences(user.id) });
   } catch (err) {
     return jsonError(err);
   }
@@ -27,7 +27,7 @@ export async function PUT(request: Request) {
   try {
     const user = await requireServerSession();
     const body = PrefSchema.parse(await request.json());
-    const pref = upsertNotificationPreference(user.id, body);
+    const pref = await upsertNotificationPreference(user.id, body);
     return jsonOk({ preference: pref });
   } catch (err) {
     return jsonError(err);

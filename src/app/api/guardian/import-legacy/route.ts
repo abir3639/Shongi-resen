@@ -31,7 +31,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireServerSession();
     const body = ImportSchema.parse(await request.json());
-    const result = importLegacyGuardianRecords(user, body);
+    const result = await importLegacyGuardianRecords(user, body);
     return jsonOk(result);
   } catch (err) {
     return jsonError(err);

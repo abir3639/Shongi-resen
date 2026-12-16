@@ -21,18 +21,14 @@ export async function POST(request: Request) {
   try {
     const body = RecoverSchema.parse(await request.json());
     if (body.action === "request") {
-      const { resetToken } = requestPasswordResetLocal(body.email);
+      const { resetToken } = await requestPasswordResetLocal(body.email);
       return jsonOk({
         sent: true,
-        ...(resetToken &&
-        (process.env.NODE_ENV !== "production" ||
-          process.env.SHONGI_BACKEND_MODE !== "supabase")
-          ? { localResetToken: resetToken }
-          : {}),
+        ...(resetToken ? { localResetToken: resetToken } : {}),
       });
     }
 
-    consumePasswordResetLocal(body.token, body.newPassword);
+    await consumePasswordResetLocal(body.token, body.newPassword);
     return jsonOk({ reset: true });
   } catch (err) {
     return jsonError(err);

@@ -15,7 +15,7 @@ export async function PATCH(request: Request) {
   try {
     const user = await requireServerSession();
     const body = ProfilePatchSchema.parse(await request.json());
-    const profile = updateProfileLocal(user.id, body);
+    const profile = await updateProfileLocal(user.id, body);
     return jsonOk({ profile });
   } catch (err) {
     return jsonError(err);

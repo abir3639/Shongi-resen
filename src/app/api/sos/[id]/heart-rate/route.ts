@@ -18,7 +18,7 @@ export async function POST(
     const user = await requireServerSession();
     const { id } = await context.params;
     const body = HrSchema.parse(await request.json());
-    const sample = recordHeartRateSample(user, { ...body, incidentId: id });
+    const sample = await recordHeartRateSample(user, { ...body, incidentId: id });
     return jsonOk({ sample }, 201);
   } catch (err) {
     return jsonError(err);

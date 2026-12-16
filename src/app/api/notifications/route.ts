@@ -5,7 +5,7 @@ import { listNotificationsForUser } from "@/lib/server/push";
 export async function GET() {
   try {
     const user = await requireServerSession();
-    return jsonOk({ notifications: listNotificationsForUser(user.id) });
+    return jsonOk({ notifications: await listNotificationsForUser(user.id) });
   } catch (err) {
     return jsonError(err);
   }

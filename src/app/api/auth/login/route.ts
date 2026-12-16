@@ -10,8 +10,10 @@ const LoginSchema = z.object({
 export async function POST(request: Request) {
   try {
     const body = LoginSchema.parse(await request.json());
-    const result = loginLocal(body.email, body.password);
-    await setSessionCookie(result.rawSessionToken, result.sessionExpiresAt);
+    const result = await loginLocal(body.email, body.password);
+    if (!result.managedBySupabase) {
+      await setSessionCookie(result.rawSessionToken, result.sessionExpiresAt);
+    }
     return jsonOk({ profile: result.profile });
   } catch (err) {
     return jsonError(err);

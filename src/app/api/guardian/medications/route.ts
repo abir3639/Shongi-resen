@@ -19,7 +19,7 @@ const CreateMedSchema = z.object({
 export async function GET() {
   try {
     const user = await requireServerSession();
-    return jsonOk({ schedules: listMedicationSchedules(user.id) });
+    return jsonOk({ schedules: await listMedicationSchedules(user.id) });
   } catch (err) {
     return jsonError(err);
   }
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireServerSession();
     const body = CreateMedSchema.parse(await request.json());
-    const schedule = createMedicationSchedule(user, body);
+    const schedule = await createMedicationSchedule(user, body);
     return jsonOk({ schedule }, 201);
   } catch (err) {
     return jsonError(err);

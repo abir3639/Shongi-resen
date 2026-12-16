@@ -9,7 +9,7 @@ export async function POST(
   try {
     const user = await requireServerSession();
     const { id } = await context.params;
-    revokeInvitation(user, id);
+    await revokeInvitation(user, id);
     return jsonOk({ revoked: true });
   } catch (err) {
     return jsonError(err);

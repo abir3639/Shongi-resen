@@ -14,8 +14,9 @@ export async function GET(request: Request) {
   }
 
   const encoder = new TextEncoder();
-  let lastSeq = getLatestRealtimeSeq();
+  let lastSeq = await getLatestRealtimeSeq();
   let closed = false;
+  let polling = false;
 
   const stream = new ReadableStream({
     start(controller) {
@@ -46,20 +47,30 @@ export async function GET(request: Request) {
         });
       });
 
-      // Poll DB cursor every 800ms so events emitted across separate Next.js route workers still deliver immediately
+      // Poll DB cursor every 1000ms so events emitted across separate serverless workers still deliver promptly
       const pollId = setInterval(() => {
-        if (closed) return;
-        const missed = readRealtimeEventsSince(user.id, lastSeq);
-        for (const msg of missed) {
-          if (msg.seq > lastSeq) lastSeq = msg.seq;
-          sendEvent("shongi", {
-            type: msg.eventType,
-            payload: msg.payload,
-            seq: msg.seq,
-            at: msg.createdAtUtc,
+        if (closed || polling) return;
+        polling = true;
+        readRealtimeEventsSince(user.id, lastSeq)
+          .then((missed) => {
+            if (closed) return;
+            for (const msg of missed) {
+              if (msg.seq > lastSeq) lastSeq = msg.seq;
+              sendEvent("shongi", {
+                type: msg.eventType,
+                payload: msg.payload,
+                seq: msg.seq,
+                at: msg.createdAtUtc,
+              });
+            }
+          })
+          .catch(() => {
+            // Transient poll errors are safely retried on next tick
+          })
+          .finally(() => {
+            polling = false;
           });
-        }
-      }, 800);
+      }, 1000);
 
       const pingId = setInterval(() => {
         if (closed) return;

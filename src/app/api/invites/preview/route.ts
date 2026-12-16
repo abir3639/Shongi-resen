@@ -6,7 +6,7 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const token = searchParams.get("token") ?? undefined;
     const code = searchParams.get("code") ?? undefined;
-    const preview = previewInvitation({ token, code });
+    const preview = await previewInvitation({ token, code });
     return jsonOk({ preview });
   } catch (err) {
     return jsonError(err);

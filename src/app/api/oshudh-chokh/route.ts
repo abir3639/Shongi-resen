@@ -137,9 +137,9 @@ export async function POST(request: Request) {
 
   // 2. Live Camera / Uploaded Photo via Gemini Multimodal AI (if active key)
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const rawModel = process.env.GEMINI_MODEL?.trim() || "gemini-3.6-flash";
+  const rawModel = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
   const model = rawModel.toLowerCase().includes("-tts")
-    ? "gemini-3.6-flash"
+    ? "gemini-3.5-flash-lite"
     : rawModel;
 
   if (body.imageBase64 && apiKey) {

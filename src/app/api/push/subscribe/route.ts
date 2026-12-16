@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireServerSession();
     const body = PushSubSchema.parse(await request.json());
-    savePushSubscription(user.id, {
+    await savePushSubscription(user.id, {
       endpoint: body.endpoint,
       p256dh: body.keys.p256dh,
       auth: body.keys.auth,

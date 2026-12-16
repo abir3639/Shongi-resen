@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireServerSession();
     const body = ContactSchema.parse(await request.json());
-    const contact = saveEmergencyContactForGuardian(user, body);
+    const contact = await saveEmergencyContactForGuardian(user, body);
     return jsonOk({ contact }, 201);
   } catch (err) {
     return jsonError(err);
@@ -30,7 +30,7 @@ export async function DELETE(request: Request) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
     if (!id) return jsonOk({ error: "Contact id required" }, 400);
-    deleteEmergencyContactForGuardian(user, id);
+    await deleteEmergencyContactForGuardian(user, id);
     return jsonOk({ deleted: true });
   } catch (err) {
     return jsonError(err);

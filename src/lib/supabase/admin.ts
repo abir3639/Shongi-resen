@@ -1,13 +1,16 @@
-import "server-only";
 import { createClient } from "@supabase/supabase-js";
+import { getSupabaseServiceRoleKey, getSupabaseUrl } from "./env";
 
 /**
- * Strictly server-only Supabase admin client using SUPABASE_SERVICE_ROLE_KEY.
+ * Strictly server-only Supabase admin client using SUPABASE_SERVICE_ROLE_KEY / SUPABASE_SECRET_KEY.
  * Never import this file from any Client Component.
  */
 export function createSupabaseAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (typeof window !== "undefined") {
+    throw new Error("createSupabaseAdminClient must only be called on the server.");
+  }
+  const url = getSupabaseUrl();
+  const serviceRoleKey = getSupabaseServiceRoleKey();
   if (!url || !serviceRoleKey) {
     throw new Error("SUPABASE_SERVICE_ROLE_KEY is not configured.");
   }

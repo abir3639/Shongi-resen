@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { getDb, plainRows } from "./sqlite-db";
+import { getDbClient, parseJsonValue } from "./db";
 
 export interface RealtimeMessage {
   seq: number;
@@ -22,27 +22,29 @@ function getBus(): EventEmitter {
   return globalBus.__shongiRealtimeBus;
 }
 
-export function publishRealtimeEvent(
+export async function publishRealtimeEvent(
   targetUserIds: string[],
   eventType: string,
   payload: Record<string, unknown> = {}
-) {
+): Promise<void> {
   const uniqueIds = Array.from(new Set(targetUserIds.filter(Boolean)));
   if (!uniqueIds.length) return;
 
-  const db = getDb();
+  const db = await getDbClient();
+  const table =
+    db.dialect === "postgres" ? "private.realtime_events" : "realtime_events";
   const nowIso = new Date().toISOString();
   const payloadJson = JSON.stringify(payload);
   const bus = getBus();
 
-  const insert = db.prepare(
-    `INSERT INTO realtime_events (target_user_id, event_type, payload_json, created_at_utc)
-     VALUES (?, ?, ?, ?)`
-  );
-
   for (const userId of uniqueIds) {
-    const info = insert.run(userId, eventType, payloadJson, nowIso);
-    const seq = Number(info.lastInsertRowid);
+    const inserted = await db.queryOne<{ seq: number }>(
+      `INSERT INTO ${table} (target_user_id, event_type, payload_json, created_at_utc)
+       VALUES (?, ?, ?, ?)
+       RETURNING seq`,
+      [userId, eventType, payloadJson, nowIso]
+    );
+    const seq = Number(inserted?.seq ?? 0);
     const msg: RealtimeMessage = {
       seq,
       targetUserId: userId,
@@ -53,47 +55,48 @@ export function publishRealtimeEvent(
     bus.emit(`user:${userId}`, msg);
   }
 
-  // Prune events older than 15 minutes occasionally
+  // Prune events older than 15 minutes
   const cutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-  db.prepare("DELETE FROM realtime_events WHERE created_at_utc < ?").run(cutoff);
+  await db.execute(`DELETE FROM ${table} WHERE created_at_utc < ?`, [cutoff]);
 }
 
-export function getLatestRealtimeSeq(): number {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM realtime_events")
-    .get() as { max_seq?: number } | undefined;
+export async function getLatestRealtimeSeq(): Promise<number> {
+  const db = await getDbClient();
+  const table =
+    db.dialect === "postgres" ? "private.realtime_events" : "realtime_events";
+  const row = await db.queryOne<{ max_seq: number }>(
+    `SELECT COALESCE(MAX(seq), 0) AS max_seq FROM ${table}`
+  );
   return Number(row?.max_seq ?? 0);
 }
 
-export function readRealtimeEventsSince(
+export async function readRealtimeEventsSince(
   userId: string,
   afterSeq: number
-): RealtimeMessage[] {
-  const db = getDb();
-  const rows = plainRows<{
+): Promise<RealtimeMessage[]> {
+  const db = await getDbClient();
+  const table =
+    db.dialect === "postgres" ? "private.realtime_events" : "realtime_events";
+  const rows = await db.queryAll<{
     seq: number;
     target_user_id: string;
     event_type: string;
     payload_json: string;
     created_at_utc: string;
   }>(
-    db
-      .prepare(
-        `SELECT seq, target_user_id, event_type, payload_json, created_at_utc
-         FROM realtime_events
-         WHERE target_user_id = ? AND seq > ?
-         ORDER BY seq ASC
-         LIMIT 100`
-      )
-      .all(userId, afterSeq)
+    `SELECT seq, target_user_id, event_type, payload_json, created_at_utc
+     FROM ${table}
+     WHERE target_user_id = ? AND seq > ?
+     ORDER BY seq ASC
+     LIMIT 100`,
+    [userId, afterSeq]
   );
 
   return rows.map((r) => ({
     seq: Number(r.seq),
     targetUserId: r.target_user_id,
     eventType: r.event_type,
-    payload: JSON.parse(r.payload_json) as Record<string, unknown>,
+    payload: parseJsonValue<Record<string, unknown>>(r.payload_json, {}),
     createdAtUtc: r.created_at_utc,
   }));
 }

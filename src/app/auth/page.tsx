@@ -69,9 +69,18 @@ function AuthContent() {
         const data = (await res.json()) as {
           error?: string;
           localVerificationCode?: string;
+          verificationRequired?: boolean;
+          profile?: { onboardingCompleted: boolean; role: UserRole };
         };
         if (!res.ok) {
           setError(data.error || "Sign up failed.");
+          return;
+        }
+        if (data.verificationRequired === false && data.profile) {
+          await refreshSessionAndData();
+          router.push(
+            nextDestination(data.profile.onboardingCompleted, data.profile.role)
+          );
           return;
         }
         if (data.localVerificationCode) {

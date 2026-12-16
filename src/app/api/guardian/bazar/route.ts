@@ -19,7 +19,7 @@ export async function PUT(request: Request) {
   try {
     const user = await requireServerSession();
     const body = BazarSchema.parse(await request.json());
-    const items = replaceBazarItemsForGuardian(user, body.items);
+    const items = await replaceBazarItemsForGuardian(user, body.items);
     return jsonOk({ items });
   } catch (err) {
     return jsonError(err);

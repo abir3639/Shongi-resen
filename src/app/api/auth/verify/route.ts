@@ -17,13 +17,10 @@ export async function POST(request: Request) {
     const body = VerifySchema.parse(await request.json());
 
     if (body.action === "resend") {
-      const code = issueFreshVerificationCodeLocal(user.id);
+      const code = await issueFreshVerificationCodeLocal(user.id);
       return jsonOk({
         resent: true,
-        ...(process.env.NODE_ENV !== "production" ||
-        process.env.SHONGI_BACKEND_MODE !== "supabase"
-          ? { localVerificationCode: code }
-          : {}),
+        ...(code ? { localVerificationCode: code } : {}),
       });
     }
 
@@ -31,7 +28,7 @@ export async function POST(request: Request) {
       return jsonOk({ error: "Verification code is required." }, 400);
     }
 
-    const profile = verifyEmailCodeLocal(user.id, body.code);
+    const profile = await verifyEmailCodeLocal(user.id, body.code);
     return jsonOk({ profile });
   } catch (err) {
     return jsonError(err);

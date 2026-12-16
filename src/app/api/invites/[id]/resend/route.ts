@@ -10,7 +10,7 @@ export async function POST(
   try {
     const user = await requireServerSession();
     const { id } = await context.params;
-    const { invitation, rawToken, rawCode } = resendInvitation(user, id);
+    const { invitation, rawToken, rawCode } = await resendInvitation(user, id);
     const reqUrl = new URL(request.url);
     const origin =
       process.env.NEXT_PUBLIC_APP_URL?.trim() || `${reqUrl.protocol}//${reqUrl.host}`;

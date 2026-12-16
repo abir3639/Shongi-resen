@@ -48,7 +48,7 @@ afterAll(() => {
 
 describe("bidirectional invitations, category consent, role enforcement & clinical models", () => {
   it("supports Mother->Daughter and Son->Father flows with hashed tokens and failure cases", async () => {
-    const { profile: mother } = createAccountLocal({
+    const { profile: mother } = await createAccountLocal({
       email: "ma@example.com",
       password: "Password123!",
       role: "guardian",
@@ -58,7 +58,7 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
       timezone: "Asia/Dhaka",
     });
 
-    const { profile: daughter } = createAccountLocal({
+    const { profile: daughter } = await createAccountLocal({
       email: "daughter@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -68,7 +68,7 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
       timezone: "America/Toronto",
     });
 
-    const { profile: son } = createAccountLocal({
+    const { profile: son } = await createAccountLocal({
       email: "son@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -78,7 +78,7 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
       timezone: "Europe/London",
     });
 
-    const { profile: father } = createAccountLocal({
+    const { profile: father } = await createAccountLocal({
       email: "baba@example.com",
       password: "Password123!",
       role: "guardian",
@@ -88,7 +88,7 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
       timezone: "Asia/Dhaka",
     });
 
-    const { profile: outsider } = createAccountLocal({
+    const { profile: outsider } = await createAccountLocal({
       email: "stranger@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -97,13 +97,13 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
     });
 
     // Mother has zero fictional mock records when first created
-    const initialMa = getGuardianTodayPayload(mother);
+    const initialMa = await getGuardianTodayPayload(mother);
     expect(initialMa.schedules).toHaveLength(0);
     expect(initialMa.doses).toHaveLength(0);
     expect(initialMa.meals).toHaveLength(0);
 
     // 1. Mother creates bound invite for Daughter
-    const inv1 = createPoolInvitation(mother, {
+    const inv1 = await createPoolInvitation(mother, {
       intendedRole: "caregiver",
       relationshipHint: "Daughter",
       inviteeNameHint: "Nadia",
@@ -120,7 +120,7 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
     expect(dbRow.code_hash).not.toBe(inv1.rawCode);
 
     // Preview does NOT leak health records
-    const preview = previewInvitation({ token: inv1.rawToken });
+    const preview = await previewInvitation({ token: inv1.rawToken });
     expect(preview.inviterName).toBe("Amina Begum");
     expect(preview.poolName).toBe("Rahman Family");
     expect(preview.intendedRole).toBe("caregiver");
@@ -145,12 +145,12 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
     ).rejects.toThrow();
 
     // Daughter joined, but before Mother approves her grant she still cannot read health records
-    const preConsentCaregiver = getCaregiverOverviewPayload(daughter);
+    const preConsentCaregiver = await getCaregiverOverviewPayload(daughter);
     expect(preConsentCaregiver.availableParents).toHaveLength(0);
     expect(preConsentCaregiver.pendingGrants).toHaveLength(1);
 
     // Mother approves medicines, check_ins & emergency ONLY (meals & games OFF)
-    const maGrants = listGrantsForUser(mother);
+    const maGrants = await listGrantsForUser(mother);
     expect(maGrants).toHaveLength(1);
     await updateGuardianGrant(mother, maGrants[0].id, {
       status: "approved",
@@ -162,8 +162,8 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
     });
 
     // Reverse direction: Son creates a separate pool + unbound invite for Father
-    createFamilyPool(son, "Son & Baba Pool");
-    const inv2 = createPoolInvitation(son, {
+    await createFamilyPool(son, "Son & Baba Pool");
+    const inv2 = await createPoolInvitation(son, {
       intendedRole: "guardian",
       relationshipHint: "Baba",
       inviteeNameHint: "Baba",
@@ -175,16 +175,16 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
     await confirmInvitationClaim(son, inv2.invitation.id, true);
 
     // Expired & revoked invites fail
-    const invRevoked = createPoolInvitation(mother, {
+    const invRevoked = await createPoolInvitation(mother, {
       intendedRole: "caregiver",
       isBound: true,
     });
-    revokeInvitation(mother, invRevoked.invitation.id);
+    await revokeInvitation(mother, invRevoked.invitation.id);
     await expect(
       redeemInvitation(outsider, { token: invRevoked.rawToken })
     ).rejects.toThrow();
 
-    const invExpired = createPoolInvitation(mother, {
+    const invExpired = await createPoolInvitation(mother, {
       intendedRole: "caregiver",
       isBound: true,
     });
@@ -196,7 +196,7 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
     ).rejects.toThrow();
 
     // Mother logs med & meal -> Daughter sees med, meals remain unshared
-    const sched = createMedicationSchedule(mother, {
+    const sched = await createMedicationSchedule(mother, {
       label: "Napa Extra",
       genericName: "Paracetamol + Caffeine",
       dosage: "1 tablet",
@@ -208,7 +208,7 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
       foodNote: "1 slice toast",
     });
 
-    const maToday = getGuardianTodayPayload(mother);
+    const maToday = await getGuardianTodayPayload(mother);
     expect(maToday.doses).toHaveLength(1);
     const doseId = maToday.doses[0].id;
 
@@ -228,18 +228,18 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
     });
 
     // Skip & undo creates correction audit record
-    const sched2 = createMedicationSchedule(mother, {
+    const sched2 = await createMedicationSchedule(mother, {
       label: "Amlodipine",
       dosage: "5mg",
       reminderTime: "20:00",
     });
-    const refreshedMa = getGuardianTodayPayload(mother);
+    const refreshedMa = await getGuardianTodayPayload(mother);
     const eveningDose = refreshedMa.doses.find((d) => d.scheduleId === sched2.id)!;
     await performDoseAction(mother, eveningDose.id, {
       action: "snooze",
       snoozeMinutes: 20,
     });
-    let afterSnooze = getGuardianTodayPayload(mother).doses.find(
+    let afterSnooze = (await getGuardianTodayPayload(mother)).doses.find(
       (d) => d.id === eveningDose.id
     )!;
     expect(afterSnooze.status).toBe("scheduled"); // snooze is NOT confirmation
@@ -249,32 +249,29 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
       action: "undo",
       reason: "Pressed skip accidentally",
     });
-    afterSnooze = getGuardianTodayPayload(mother).doses.find(
-      (d) => d.id === eveningDose.id
-    )!;
+    const afterUndoPayload = await getGuardianTodayPayload(mother);
+    afterSnooze = afterUndoPayload.doses.find((d) => d.id === eveningDose.id)!;
     expect(afterSnooze.status).toBe("scheduled");
-    expect(getGuardianTodayPayload(mother).corrections.length).toBeGreaterThanOrEqual(
-      1
-    );
+    expect(afterUndoPayload.corrections.length).toBeGreaterThanOrEqual(1);
 
     // Daughter sees Mother's medicines + no meals + zero access for Outsider
-    const daughterView = getCaregiverOverviewPayload(daughter);
+    const daughterView = await getCaregiverOverviewPayload(daughter);
     expect(daughterView.parents).toHaveLength(1);
     expect(daughterView.parents[0].doses).not.toBeNull();
     expect(daughterView.parents[0].meals).toBeNull(); // unshared category!
 
-    const outsiderView = getCaregiverOverviewPayload(outsider);
+    const outsiderView = await getCaregiverOverviewPayload(outsider);
     expect(outsiderView.parents).toHaveLength(0);
 
     // Midnight rollover creates fresh unconfirmed occurrences for next local date
-    const tomorrowDoses = ensureDoseOccurrencesForDate(
+    const tomorrowDoses = await ensureDoseOccurrencesForDate(
       mother.id,
       "Asia/Dhaka",
       "2099-12-31"
     );
-    expect(tomorrowDoses.some((d) => d.scheduleId === sched.id && d.status === "scheduled")).toBe(
-      true
-    );
+    expect(
+      tomorrowDoses.some((d) => d.scheduleId === sched.id && d.status === "scheduled")
+    ).toBe(true);
 
     // Notification grant enforcement + instant revocation cleanup
     await createAndDispatchNotification({
@@ -289,7 +286,7 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
       deepLink: "/caregiver",
     });
     expect(
-      listNotificationsForUser(daughter.id).some(
+      (await listNotificationsForUser(daughter.id)).some(
         (n) => n.guardianId === mother.id && n.category === "medicines"
       )
     ).toBe(true);
@@ -300,16 +297,16 @@ describe("bidirectional invitations, category consent, role enforcement & clinic
       shareMedicines: false,
       shareEmergency: false,
     });
-    expect(getCaregiverOverviewPayload(daughter).parents).toHaveLength(0);
+    expect((await getCaregiverOverviewPayload(daughter)).parents).toHaveLength(0);
     expect(
-      listNotificationsForUser(daughter.id).some(
+      (await listNotificationsForUser(daughter.id)).some(
         (n) => n.guardianId === mother.id && n.category === "medicines"
       )
     ).toBe(false);
   });
 
   it("rate-limits repeated invalid invite code attempts", async () => {
-    const { profile: tester } = createAccountLocal({
+    const { profile: tester } = await createAccountLocal({
       email: "ratelimit@example.com",
       password: "Password123!",
       role: "caregiver",

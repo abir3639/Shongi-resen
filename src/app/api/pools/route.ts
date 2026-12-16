@@ -10,7 +10,7 @@ const CreatePoolSchema = z.object({
 export async function GET() {
   try {
     const user = await requireServerSession();
-    return jsonOk(getUserActivePool(user.id));
+    return jsonOk(await getUserActivePool(user.id));
   } catch (err) {
     return jsonError(err);
   }
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireServerSession();
     const body = CreatePoolSchema.parse(await request.json());
-    const pool = createFamilyPool(user, body.name);
+    const pool = await createFamilyPool(user, body.name);
     return jsonOk({ pool }, 201);
   } catch (err) {
     return jsonError(err);

@@ -39,12 +39,19 @@ import {
   normalizeInviteCode,
 } from "./auth";
 import {
+  dbExecute,
+  dbQueryAll,
+  dbQueryOne,
+  dbTransaction,
+  parseJsonValue,
+  type DbClient,
+} from "./db";
+import {
   createAndDispatchNotification,
   getNotificationPreferences,
   listNotificationsForUser,
 } from "./push";
 import { publishRealtimeEvent } from "./realtime";
-import { getDb, plainRow, plainRows, runTransaction } from "./sqlite-db";
 import {
   getActiveSosForGuardian,
   getLatestHeartRateForGuardian,
@@ -73,11 +80,10 @@ export function assertCaregiver(profile: AuthProfile) {
   }
 }
 
-export function getApprovedCaregiversForGuardian(
+export async function getApprovedCaregiversForGuardian(
   guardianId: string,
   category?: SharingCategory
-): string[] {
-  const db = getDb();
+): Promise<string[]> {
   const catCol =
     category === "medicines"
       ? "g.share_medicines"
@@ -97,36 +103,31 @@ export function getApprovedCaregiversForGuardian(
     JOIN pool_memberships gm ON gm.pool_id = g.pool_id AND gm.user_id = g.guardian_id AND gm.status = 'active'
     JOIN pool_memberships cm ON cm.pool_id = g.pool_id AND cm.user_id = g.caregiver_id AND cm.status = 'active'
     WHERE g.guardian_id = ? AND g.status = 'approved'
-    ${catCol ? `AND ${catCol} = 1` : ""}
+    ${catCol ? `AND ${catCol} = TRUE` : ""}
   `;
-  return plainRows<{ caregiver_id: string }>(db.prepare(sql).all(guardianId)).map(
-    (r) => r.caregiver_id
-  );
+  const rows = await dbQueryAll<{ caregiver_id: string }>(sql, [guardianId]);
+  return rows.map((r) => r.caregiver_id);
 }
 
-export function getUserActivePool(userId: string): {
+export async function getUserActivePool(userId: string): Promise<{
   pool: FamilyPool | null;
   memberships: PoolMembership[];
-} {
-  const db = getDb();
-  const membership = plainRow<{ pool_id: string }>(
-    db
-      .prepare(
-        "SELECT pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active' LIMIT 1"
-      )
-      .get(userId)
+}> {
+  const membership = await dbQueryOne<{ pool_id: string }>(
+    "SELECT pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active' LIMIT 1",
+    [userId]
   );
   if (!membership) return { pool: null, memberships: [] };
 
-  const poolRow = plainRow<{
+  const poolRow = await dbQueryOne<{
     id: string;
     name: string;
     created_by: string;
     created_at: string;
-  }>(db.prepare("SELECT * FROM family_pools WHERE id = ?").get(membership.pool_id));
+  }>("SELECT * FROM family_pools WHERE id = ?", [membership.pool_id]);
   if (!poolRow) return { pool: null, memberships: [] };
 
-  const memberRows = plainRows<{
+  const memberRows = await dbQueryAll<{
     id: string;
     pool_id: string;
     user_id: string;
@@ -139,15 +140,12 @@ export function getUserActivePool(userId: string): {
     timezone: string;
     avatar_color: string;
   }>(
-    db
-      .prepare(
-        `SELECT pm.*, p.display_name, p.full_name, p.relationship_label, p.timezone, p.avatar_color
-         FROM pool_memberships pm
-         JOIN profiles p ON p.id = pm.user_id
-         WHERE pm.pool_id = ? AND pm.status = 'active'
-         ORDER BY pm.joined_at ASC`
-      )
-      .all(poolRow.id)
+    `SELECT pm.*, p.display_name, p.full_name, p.relationship_label, p.timezone, p.avatar_color
+     FROM pool_memberships pm
+     JOIN profiles p ON p.id = pm.user_id
+     WHERE pm.pool_id = ? AND pm.status = 'active'
+     ORDER BY pm.joined_at ASC`,
+    [poolRow.id]
   );
 
   return {
@@ -173,19 +171,18 @@ export function getUserActivePool(userId: string): {
   };
 }
 
-export function createFamilyPool(
+export async function createFamilyPool(
   user: AuthProfile,
   poolName: string
-): FamilyPool {
+): Promise<FamilyPool> {
   const cleanName = poolName.trim() || `${user.displayName}'s Family Pool`;
   const nowIso = new Date().toISOString();
 
-  return runTransaction((db) => {
-    const existing = db
-      .prepare(
-        "SELECT pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active'"
-      )
-      .get(user.id);
+  return dbTransaction(async (tx) => {
+    const existing = await tx.queryOne<{ pool_id: string }>(
+      "SELECT pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active'",
+      [user.id]
+    );
     if (existing) {
       throw new AuthError(
         "You already belong to an active Family Pool.",
@@ -195,14 +192,16 @@ export function createFamilyPool(
     }
 
     const poolId = crypto.randomUUID();
-    db.prepare(
-      "INSERT INTO family_pools (id, name, created_by, created_at) VALUES (?, ?, ?, ?)"
-    ).run(poolId, cleanName, user.id, nowIso);
+    await tx.execute(
+      "INSERT INTO family_pools (id, name, created_by, created_at) VALUES (?, ?, ?, ?)",
+      [poolId, cleanName, user.id, nowIso]
+    );
 
-    db.prepare(
+    await tx.execute(
       `INSERT INTO pool_memberships (id, pool_id, user_id, member_role, status, joined_at)
-       VALUES (?, ?, ?, ?, 'active', ?)`
-    ).run(crypto.randomUUID(), poolId, user.id, user.role, nowIso);
+       VALUES (?, ?, ?, ?, 'active', ?)`,
+      [crypto.randomUUID(), poolId, user.id, user.role, nowIso]
+    );
 
     return {
       id: poolId,
@@ -213,68 +212,70 @@ export function createFamilyPool(
   });
 }
 
-export function leaveFamilyPool(user: AuthProfile): void {
+export async function leaveFamilyPool(user: AuthProfile): Promise<void> {
   const nowIso = new Date().toISOString();
-  const affectedUserIds = runTransaction((db) => {
-    const active = plainRow<{ id: string; pool_id: string }>(
-      db
-        .prepare(
-          "SELECT id, pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active'"
-        )
-        .get(user.id)
+  const affectedUserIds = await dbTransaction(async (tx) => {
+    const active = await tx.queryOne<{ id: string; pool_id: string }>(
+      "SELECT id, pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active'",
+      [user.id]
     );
     if (!active) {
       throw new AuthError("No active Family Pool membership found.", 404);
     }
 
-    db.prepare(
-      "UPDATE pool_memberships SET status = 'left', left_at = ? WHERE id = ?"
-    ).run(nowIso, active.id);
+    await tx.execute(
+      "UPDATE pool_memberships SET status = 'left', left_at = ? WHERE id = ?",
+      [nowIso, active.id]
+    );
 
     // Immediately revoke all sharing grants involving this user
     if (user.role === "guardian") {
-      db.prepare(
-        "UPDATE guardian_sharing_grants SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE pool_id = ? AND guardian_id = ?"
-      ).run(nowIso, nowIso, active.pool_id, user.id);
+      await tx.execute(
+        "UPDATE guardian_sharing_grants SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE pool_id = ? AND guardian_id = ?",
+        [nowIso, nowIso, active.pool_id, user.id]
+      );
     } else {
-      db.prepare(
-        "UPDATE guardian_sharing_grants SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE pool_id = ? AND caregiver_id = ?"
-      ).run(nowIso, nowIso, active.pool_id, user.id);
+      await tx.execute(
+        "UPDATE guardian_sharing_grants SET status = 'revoked', revoked_at = ?, updated_at = ? WHERE pool_id = ? AND caregiver_id = ?",
+        [nowIso, nowIso, active.pool_id, user.id]
+      );
     }
 
-    return plainRows<{ user_id: string }>(
-      db
-        .prepare(
-          "SELECT user_id FROM pool_memberships WHERE pool_id = ? AND status = 'active'"
-        )
-        .all(active.pool_id)
-    ).map((r) => r.user_id);
+    const rows = await tx.queryAll<{ user_id: string }>(
+      "SELECT user_id FROM pool_memberships WHERE pool_id = ? AND status = 'active'",
+      [active.pool_id]
+    );
+    return rows.map((r) => r.user_id);
   });
 
-  publishRealtimeEvent([...affectedUserIds, user.id], "pool_membership_changed", {
-    userId: user.id,
-    action: "left",
-  });
+  await publishRealtimeEvent(
+    [...affectedUserIds, user.id],
+    "pool_membership_changed",
+    {
+      userId: user.id,
+      action: "left",
+    }
+  );
 }
 
-function mapInvitationRow(
-  r: Record<string, unknown> & {
-    id: string;
-    pool_id: string;
-    inviter_id: string;
-    intended_role: UserRole;
-    relationship_hint: string;
-    invitee_name_hint: string;
-    is_bound: number;
-    status: PoolInvitation["status"];
-    claimed_by: string | null;
-    claimed_at: string | null;
-    accepted_by: string | null;
-    accepted_at: string | null;
-    expires_at: string;
-    created_at: string;
-  }
-): PoolInvitation {
+interface InvitationRow extends Record<string, unknown> {
+  id: string;
+  pool_id: string;
+  inviter_id: string;
+  intended_role: UserRole;
+  relationship_hint: string;
+  invitee_name_hint: string;
+  is_bound: number | boolean;
+  status: PoolInvitation["status"];
+  claimed_by: string | null;
+  claimed_at: string | null;
+  accepted_by: string | null;
+  accepted_at: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+function mapInvitationRow(r: InvitationRow): PoolInvitation {
   const effectiveStatus =
     (r.status === "pending" || r.status === "awaiting_inviter_approval") &&
     Date.parse(r.expires_at) <= Date.now()
@@ -306,54 +307,32 @@ function mapInvitationRow(
   };
 }
 
-export function listPoolInvitations(userId: string): PoolInvitation[] {
-  const db = getDb();
-  const membership = plainRow<{ pool_id: string }>(
-    db
-      .prepare(
-        "SELECT pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active' LIMIT 1"
-      )
-      .get(userId)
+export async function listPoolInvitations(
+  userId: string
+): Promise<PoolInvitation[]> {
+  const membership = await dbQueryOne<{ pool_id: string }>(
+    "SELECT pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active' LIMIT 1",
+    [userId]
   );
   if (!membership) return [];
 
-  const rows = plainRows<
-    Record<string, unknown> & {
-      id: string;
-      pool_id: string;
-      inviter_id: string;
-      intended_role: UserRole;
-      relationship_hint: string;
-      invitee_name_hint: string;
-      is_bound: number;
-      status: PoolInvitation["status"];
-      claimed_by: string | null;
-      claimed_at: string | null;
-      accepted_by: string | null;
-      accepted_at: string | null;
-      expires_at: string;
-      created_at: string;
-    }
-  >(
-    db
-      .prepare(
-        `SELECT i.*, fp.name AS pool_name, inv.display_name AS inviter_name,
-                cl.display_name AS claimed_by_name, cl.relationship_label AS claimed_by_relationship
-         FROM pool_invitations i
-         JOIN family_pools fp ON fp.id = i.pool_id
-         JOIN profiles inv ON inv.id = i.inviter_id
-         LEFT JOIN profiles cl ON cl.id = i.claimed_by
-         WHERE i.pool_id = ?
-         ORDER BY i.created_at DESC
-         LIMIT 30`
-      )
-      .all(membership.pool_id)
+  const rows = await dbQueryAll<InvitationRow>(
+    `SELECT i.*, fp.name AS pool_name, inv.display_name AS inviter_name,
+            cl.display_name AS claimed_by_name, cl.relationship_label AS claimed_by_relationship
+     FROM pool_invitations i
+     JOIN family_pools fp ON fp.id = i.pool_id
+     JOIN profiles inv ON inv.id = i.inviter_id
+     LEFT JOIN profiles cl ON cl.id = i.claimed_by
+     WHERE i.pool_id = ?
+     ORDER BY i.created_at DESC
+     LIMIT 30`,
+    [membership.pool_id]
   );
 
   return rows.map(mapInvitationRow);
 }
 
-export function createPoolInvitation(
+export async function createPoolInvitation(
   inviter: AuthProfile,
   input: {
     intendedRole: UserRole;
@@ -363,11 +342,11 @@ export function createPoolInvitation(
     expiresInHours?: number;
     poolNameIfCreating?: string;
   }
-): {
+): Promise<{
   invitation: PoolInvitation;
   rawToken: string;
   rawCode: string;
-} {
+}> {
   const now = new Date();
   const nowIso = now.toISOString();
   const ttlHours = Math.min(168, Math.max(1, input.expiresInHours ?? 72));
@@ -378,13 +357,10 @@ export function createPoolInvitation(
   const tokenHash = hashSecret(rawToken);
   const codeHash = hashSecret(normalizeInviteCode(rawCode));
 
-  const invitation = runTransaction((db) => {
-    let membership = plainRow<{ pool_id: string }>(
-      db
-        .prepare(
-          "SELECT pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active' LIMIT 1"
-        )
-        .get(inviter.id)
+  const invitation = await dbTransaction(async (tx) => {
+    let membership = await tx.queryOne<{ pool_id: string }>(
+      "SELECT pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active' LIMIT 1",
+      [inviter.id]
     );
 
     if (!membership) {
@@ -392,63 +368,46 @@ export function createPoolInvitation(
       const poolName =
         input.poolNameIfCreating?.trim() ||
         `${inviter.displayName}'s Family Care`;
-      db.prepare(
-        "INSERT INTO family_pools (id, name, created_by, created_at) VALUES (?, ?, ?, ?)"
-      ).run(poolId, poolName, inviter.id, nowIso);
-      db.prepare(
+      await tx.execute(
+        "INSERT INTO family_pools (id, name, created_by, created_at) VALUES (?, ?, ?, ?)",
+        [poolId, poolName, inviter.id, nowIso]
+      );
+      await tx.execute(
         `INSERT INTO pool_memberships (id, pool_id, user_id, member_role, status, joined_at)
-         VALUES (?, ?, ?, ?, 'active', ?)`
-      ).run(crypto.randomUUID(), poolId, inviter.id, inviter.role, nowIso);
+         VALUES (?, ?, ?, ?, 'active', ?)`,
+        [crypto.randomUUID(), poolId, inviter.id, inviter.role, nowIso]
+      );
       membership = { pool_id: poolId };
     }
 
     const invId = crypto.randomUUID();
-    db.prepare(
+    await tx.execute(
       `INSERT INTO pool_invitations (
         id, pool_id, inviter_id, intended_role, relationship_hint, invitee_name_hint,
         is_bound, token_hash, code_hash, status, expires_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`
-    ).run(
-      invId,
-      membership.pool_id,
-      inviter.id,
-      input.intendedRole,
-      (input.relationshipHint ?? "").trim(),
-      (input.inviteeNameHint ?? "").trim(),
-      input.isBound ? 1 : 0,
-      tokenHash,
-      codeHash,
-      expiresAt,
-      nowIso
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      [
+        invId,
+        membership.pool_id,
+        inviter.id,
+        input.intendedRole,
+        (input.relationshipHint ?? "").trim(),
+        (input.inviteeNameHint ?? "").trim(),
+        Boolean(input.isBound),
+        tokenHash,
+        codeHash,
+        expiresAt,
+        nowIso,
+      ]
     );
 
-    const row = plainRow<
-      Record<string, unknown> & {
-        id: string;
-        pool_id: string;
-        inviter_id: string;
-        intended_role: UserRole;
-        relationship_hint: string;
-        invitee_name_hint: string;
-        is_bound: number;
-        status: PoolInvitation["status"];
-        claimed_by: string | null;
-        claimed_at: string | null;
-        accepted_by: string | null;
-        accepted_at: string | null;
-        expires_at: string;
-        created_at: string;
-      }
-    >(
-      db
-        .prepare(
-          `SELECT i.*, fp.name AS pool_name, inv.display_name AS inviter_name
-           FROM pool_invitations i
-           JOIN family_pools fp ON fp.id = i.pool_id
-           JOIN profiles inv ON inv.id = i.inviter_id
-           WHERE i.id = ?`
-        )
-        .get(invId)
+    const row = await tx.queryOne<InvitationRow>(
+      `SELECT i.*, fp.name AS pool_name, inv.display_name AS inviter_name
+       FROM pool_invitations i
+       JOIN family_pools fp ON fp.id = i.pool_id
+       JOIN profiles inv ON inv.id = i.inviter_id
+       WHERE i.id = ?`,
+      [invId]
     );
     return mapInvitationRow(row!);
   });
@@ -456,17 +415,17 @@ export function createPoolInvitation(
   return { invitation, rawToken, rawCode };
 }
 
-export function previewInvitation(input: {
+export async function previewInvitation(input: {
   token?: string;
   code?: string;
-}): InvitationPreview {
+}): Promise<InvitationPreview> {
   const tokenClean = input.token?.trim();
   const codeClean = input.code ? normalizeInviteCode(input.code) : "";
   if (!tokenClean && !codeClean) {
     throw new AuthError("Invitation token or code is required.", 400);
   }
 
-  const rl = checkRateLimit(
+  const rl = await checkRateLimit(
     `invite-preview:${tokenClean ? hashSecret(tokenClean).slice(0, 12) : codeClean}`,
     30,
     300
@@ -475,36 +434,36 @@ export function previewInvitation(input: {
     throw new AuthError("Too many lookup attempts. Please wait.", 429);
   }
 
-  const db = getDb();
-  const row = plainRow<{
+  const row = await dbQueryOne<{
     id: string;
     intended_role: UserRole;
     relationship_hint: string;
     invitee_name_hint: string;
-    is_bound: number;
+    is_bound: number | boolean;
     status: PoolInvitation["status"];
     expires_at: string;
     pool_name: string;
     inviter_name: string;
     inviter_relationship: string;
   }>(
-    db
-      .prepare(
-        `SELECT i.id, i.intended_role, i.relationship_hint, i.invitee_name_hint,
-                i.is_bound, i.status, i.expires_at,
-                fp.name AS pool_name, inv.full_name AS inviter_name,
-                inv.relationship_label AS inviter_relationship
-         FROM pool_invitations i
-         JOIN family_pools fp ON fp.id = i.pool_id
-         JOIN profiles inv ON inv.id = i.inviter_id
-         WHERE ${tokenClean ? "i.token_hash = ?" : "i.code_hash = ?"}
-         LIMIT 1`
-      )
-      .get(tokenClean ? hashSecret(tokenClean) : hashSecret(codeClean))
+    `SELECT i.id, i.intended_role, i.relationship_hint, i.invitee_name_hint,
+            i.is_bound, i.status, i.expires_at,
+            fp.name AS pool_name, inv.full_name AS inviter_name,
+            inv.relationship_label AS inviter_relationship
+     FROM pool_invitations i
+     JOIN family_pools fp ON fp.id = i.pool_id
+     JOIN profiles inv ON inv.id = i.inviter_id
+     WHERE ${tokenClean ? "i.token_hash = ?" : "i.code_hash = ?"}
+     LIMIT 1`,
+    [tokenClean ? hashSecret(tokenClean) : hashSecret(codeClean)]
   );
 
   if (!row) {
-    throw new AuthError("Invitation not found or invalid.", 404, "INVITE_NOT_FOUND");
+    throw new AuthError(
+      "Invitation not found or invalid.",
+      404,
+      "INVITE_NOT_FOUND"
+    );
   }
 
   const expired = Date.parse(row.expires_at) <= Date.now();
@@ -523,36 +482,35 @@ export function previewInvitation(input: {
   };
 }
 
-function createPendingGrantsForNewMember(
-  db: ReturnType<typeof getDb>,
+async function createPendingGrantsForNewMember(
+  tx: DbClient,
   poolId: string,
   newUserId: string,
   newUserRole: UserRole,
   nowIso: string
-) {
-  const others = plainRows<{ user_id: string; member_role: UserRole }>(
-    db
-      .prepare(
-        "SELECT user_id, member_role FROM pool_memberships WHERE pool_id = ? AND status = 'active' AND user_id <> ?"
-      )
-      .all(poolId, newUserId)
+): Promise<void> {
+  const others = await tx.queryAll<{ user_id: string; member_role: UserRole }>(
+    "SELECT user_id, member_role FROM pool_memberships WHERE pool_id = ? AND status = 'active' AND user_id <> ?",
+    [poolId, newUserId]
   );
 
   for (const other of others) {
     if (newUserRole === "caregiver" && other.member_role === "guardian") {
-      db.prepare(
+      await tx.execute(
         `INSERT INTO guardian_sharing_grants (
           id, pool_id, guardian_id, caregiver_id, status, created_at, updated_at
         ) VALUES (?, ?, ?, ?, 'pending_approval', ?, ?)
-        ON CONFLICT (pool_id, guardian_id, caregiver_id) DO NOTHING`
-      ).run(crypto.randomUUID(), poolId, other.user_id, newUserId, nowIso, nowIso);
+        ON CONFLICT (pool_id, guardian_id, caregiver_id) DO NOTHING`,
+        [crypto.randomUUID(), poolId, other.user_id, newUserId, nowIso, nowIso]
+      );
     } else if (newUserRole === "guardian" && other.member_role === "caregiver") {
-      db.prepare(
+      await tx.execute(
         `INSERT INTO guardian_sharing_grants (
           id, pool_id, guardian_id, caregiver_id, status, created_at, updated_at
         ) VALUES (?, ?, ?, ?, 'pending_approval', ?, ?)
-        ON CONFLICT (pool_id, guardian_id, caregiver_id) DO NOTHING`
-      ).run(crypto.randomUUID(), poolId, newUserId, other.user_id, nowIso, nowIso);
+        ON CONFLICT (pool_id, guardian_id, caregiver_id) DO NOTHING`,
+        [crypto.randomUUID(), poolId, newUserId, other.user_id, nowIso, nowIso]
+      );
     }
   }
 }
@@ -572,7 +530,7 @@ export async function redeemInvitation(
     throw new AuthError("Invitation token or code is required.", 400);
   }
 
-  const rl = checkRateLimit(`invite-redeem:${user.id}`, 10, 300);
+  const rl = await checkRateLimit(`invite-redeem:${user.id}`, 10, 300);
   if (!rl.allowed) {
     throw new AuthError(
       `Too many code attempts. Please wait ${rl.retryAfterSeconds}s.`,
@@ -581,35 +539,40 @@ export async function redeemInvitation(
     );
   }
 
-  const result = runTransaction((db) => {
-    const inv = plainRow<{
+  const result = await dbTransaction(async (tx) => {
+    const inv = await tx.queryOne<{
       id: string;
       pool_id: string;
       inviter_id: string;
       intended_role: UserRole;
-      is_bound: number;
+      is_bound: number | boolean;
       status: PoolInvitation["status"];
       claimed_by: string | null;
       expires_at: string;
       pool_name: string;
     }>(
-      db
-        .prepare(
-          `SELECT i.*, fp.name AS pool_name
-           FROM pool_invitations i
-           JOIN family_pools fp ON fp.id = i.pool_id
-           WHERE ${tokenClean ? "i.token_hash = ?" : "i.code_hash = ?"}
-           LIMIT 1`
-        )
-        .get(tokenClean ? hashSecret(tokenClean) : hashSecret(codeClean))
+      `SELECT i.*, fp.name AS pool_name
+       FROM pool_invitations i
+       JOIN family_pools fp ON fp.id = i.pool_id
+       WHERE ${tokenClean ? "i.token_hash = ?" : "i.code_hash = ?"}
+       LIMIT 1`,
+      [tokenClean ? hashSecret(tokenClean) : hashSecret(codeClean)]
     );
 
     if (!inv) {
-      throw new AuthError("Invitation code or link is invalid.", 404, "INVITE_NOT_FOUND");
+      throw new AuthError(
+        "Invitation code or link is invalid.",
+        404,
+        "INVITE_NOT_FOUND"
+      );
     }
 
     if (inv.inviter_id === user.id) {
-      throw new AuthError("You cannot accept your own invitation.", 400, "SELF_JOIN");
+      throw new AuthError(
+        "You cannot accept your own invitation.",
+        400,
+        "SELF_JOIN"
+      );
     }
 
     if (inv.status === "revoked") {
@@ -617,12 +580,17 @@ export async function redeemInvitation(
     }
 
     if (inv.status === "accepted" || inv.status === "declined") {
-      throw new AuthError("This invitation has already been used.", 409, "INVITE_USED");
+      throw new AuthError(
+        "This invitation has already been used.",
+        409,
+        "INVITE_USED"
+      );
     }
 
     if (Date.parse(inv.expires_at) <= Date.now()) {
-      db.prepare("UPDATE pool_invitations SET status = 'expired' WHERE id = ?").run(
-        inv.id
+      await tx.execute(
+        "UPDATE pool_invitations SET status = 'expired' WHERE id = ?",
+        [inv.id]
       );
       throw new AuthError("This invitation has expired.", 410, "INVITE_EXPIRED");
     }
@@ -635,11 +603,10 @@ export async function redeemInvitation(
       );
     }
 
-    const activeMembership = db
-      .prepare(
-        "SELECT id, pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active' LIMIT 1"
-      )
-      .get(user.id) as { id: string; pool_id: string } | undefined;
+    const activeMembership = await tx.queryOne<{ id: string; pool_id: string }>(
+      "SELECT id, pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active' LIMIT 1",
+      [user.id]
+    );
 
     if (activeMembership) {
       if (activeMembership.pool_id === inv.pool_id) {
@@ -671,11 +638,12 @@ export async function redeemInvitation(
         );
       }
 
-      db.prepare(
+      await tx.execute(
         `UPDATE pool_invitations
          SET status = 'awaiting_inviter_approval', claimed_by = ?, claimed_at = ?
-         WHERE id = ?`
-      ).run(user.id, nowIso, inv.id);
+         WHERE id = ?`,
+        [user.id, nowIso, inv.id]
+      );
 
       return {
         outcome: "awaiting_inviter_approval" as const,
@@ -686,20 +654,28 @@ export async function redeemInvitation(
       };
     }
 
-    db.prepare(
+    await tx.execute(
       `INSERT INTO pool_memberships (id, pool_id, user_id, member_role, status, joined_at)
        VALUES (?, ?, ?, ?, 'active', ?)
        ON CONFLICT (pool_id, user_id) DO UPDATE SET
-         status = 'active', member_role = excluded.member_role, left_at = NULL, joined_at = excluded.joined_at`
-    ).run(crypto.randomUUID(), inv.pool_id, user.id, user.role, nowIso);
+         status = 'active', member_role = excluded.member_role, left_at = NULL, joined_at = excluded.joined_at`,
+      [crypto.randomUUID(), inv.pool_id, user.id, user.role, nowIso]
+    );
 
-    db.prepare(
+    await tx.execute(
       `UPDATE pool_invitations
        SET status = 'accepted', accepted_by = ?, accepted_at = ?
-       WHERE id = ?`
-    ).run(user.id, nowIso, inv.id);
+       WHERE id = ?`,
+      [user.id, nowIso, inv.id]
+    );
 
-    createPendingGrantsForNewMember(db, inv.pool_id, user.id, user.role, nowIso);
+    await createPendingGrantsForNewMember(
+      tx,
+      inv.pool_id,
+      user.id,
+      user.role,
+      nowIso
+    );
 
     return {
       outcome: "accepted" as const,
@@ -736,7 +712,7 @@ export async function redeemInvitation(
     });
   }
 
-  publishRealtimeEvent([result.inviterId, user.id], "invitation_updated", {
+  await publishRealtimeEvent([result.inviterId, user.id], "invitation_updated", {
     invitationId: result.invitationId,
     status: result.outcome,
     poolId: result.poolId,
@@ -755,8 +731,8 @@ export async function confirmInvitationClaim(
   invitationId: string,
   approve: boolean
 ): Promise<PoolInvitation> {
-  const result = runTransaction((db) => {
-    const inv = plainRow<{
+  const result = await dbTransaction(async (tx) => {
+    const inv = await tx.queryOne<{
       id: string;
       pool_id: string;
       inviter_id: string;
@@ -764,7 +740,7 @@ export async function confirmInvitationClaim(
       status: PoolInvitation["status"];
       claimed_by: string | null;
       expires_at: string;
-    }>(db.prepare("SELECT * FROM pool_invitations WHERE id = ?").get(invitationId));
+    }>("SELECT * FROM pool_invitations WHERE id = ?", [invitationId]);
 
     if (!inv) throw new AuthError("Invitation not found.", 404);
     if (inv.inviter_id !== inviter.id) {
@@ -776,33 +752,43 @@ export async function confirmInvitationClaim(
 
     const nowIso = new Date().toISOString();
     if (!approve) {
-      db.prepare("UPDATE pool_invitations SET status = 'declined' WHERE id = ?").run(
-        inv.id
+      await tx.execute(
+        "UPDATE pool_invitations SET status = 'declined' WHERE id = ?",
+        [inv.id]
       );
       return { inv, approved: false, claimedBy: inv.claimed_by };
     }
 
-    const claimer = plainRow<{ id: string; role: UserRole }>(
-      db.prepare("SELECT id, role FROM profiles WHERE id = ?").get(inv.claimed_by)
+    const claimer = await tx.queryOne<{ id: string; role: UserRole }>(
+      "SELECT id, role FROM profiles WHERE id = ?",
+      [inv.claimed_by]
     );
     if (!claimer || claimer.role !== inv.intended_role) {
       throw new AuthError("Claimer role no longer matches.", 400);
     }
 
-    db.prepare(
+    await tx.execute(
       `INSERT INTO pool_memberships (id, pool_id, user_id, member_role, status, joined_at)
        VALUES (?, ?, ?, ?, 'active', ?)
        ON CONFLICT (pool_id, user_id) DO UPDATE SET
-         status = 'active', member_role = excluded.member_role, left_at = NULL, joined_at = excluded.joined_at`
-    ).run(crypto.randomUUID(), inv.pool_id, claimer.id, claimer.role, nowIso);
+         status = 'active', member_role = excluded.member_role, left_at = NULL, joined_at = excluded.joined_at`,
+      [crypto.randomUUID(), inv.pool_id, claimer.id, claimer.role, nowIso]
+    );
 
-    db.prepare(
+    await tx.execute(
       `UPDATE pool_invitations
        SET status = 'accepted', accepted_by = ?, accepted_at = ?
-       WHERE id = ?`
-    ).run(claimer.id, nowIso, inv.id);
+       WHERE id = ?`,
+      [claimer.id, nowIso, inv.id]
+    );
 
-    createPendingGrantsForNewMember(db, inv.pool_id, claimer.id, claimer.role, nowIso);
+    await createPendingGrantsForNewMember(
+      tx,
+      inv.pool_id,
+      claimer.id,
+      claimer.role,
+      nowIso
+    );
     return { inv, approved: true, claimedBy: claimer.id };
   });
 
@@ -826,123 +812,145 @@ export async function confirmInvitationClaim(
       deepLink: "/",
       dedupeKey: `invite-confirm:${invitationId}:${result.approved}`,
     });
-    publishRealtimeEvent([inviter.id, result.claimedBy], "invitation_updated", {
-      invitationId,
-      approved: result.approved,
-    });
+    await publishRealtimeEvent(
+      [inviter.id, result.claimedBy],
+      "invitation_updated",
+      {
+        invitationId,
+        approved: result.approved,
+      }
+    );
   }
 
-  const updatedList = listPoolInvitations(inviter.id);
+  const updatedList = await listPoolInvitations(inviter.id);
   return updatedList.find((i) => i.id === invitationId)!;
 }
 
-export function resendInvitation(
+export async function resendInvitation(
   inviter: AuthProfile,
   invitationId: string
-): { invitation: PoolInvitation; rawToken: string; rawCode: string } {
+): Promise<{ invitation: PoolInvitation; rawToken: string; rawCode: string }> {
   const rawToken = generateOpaqueToken(24);
   const rawCode = generateInviteCode();
   const nextExpiry = new Date(Date.now() + 72 * 3600 * 1000).toISOString();
 
-  runTransaction((db) => {
-    const inv = plainRow<{ id: string; inviter_id: string; status: string }>(
-      db.prepare("SELECT id, inviter_id, status FROM pool_invitations WHERE id = ?").get(invitationId)
-    );
+  await dbTransaction(async (tx) => {
+    const inv = await tx.queryOne<{
+      id: string;
+      inviter_id: string;
+      status: string;
+    }>("SELECT id, inviter_id, status FROM pool_invitations WHERE id = ?", [
+      invitationId,
+    ]);
     if (!inv) throw new AuthError("Invitation not found.", 404);
     if (inv.inviter_id !== inviter.id) {
       throw new AuthError("Only the inviter can resend.", 403);
     }
     if (inv.status === "accepted" || inv.status === "revoked") {
-      throw new AuthError("Cannot resend a completed or revoked invitation.", 409);
+      throw new AuthError(
+        "Cannot resend a completed or revoked invitation.",
+        409
+      );
     }
 
-    db.prepare(
+    await tx.execute(
       `UPDATE pool_invitations
        SET token_hash = ?, code_hash = ?, status = 'pending',
            claimed_by = NULL, claimed_at = NULL, expires_at = ?
-       WHERE id = ?`
-    ).run(
-      hashSecret(rawToken),
-      hashSecret(normalizeInviteCode(rawCode)),
-      nextExpiry,
-      invitationId
+       WHERE id = ?`,
+      [
+        hashSecret(rawToken),
+        hashSecret(normalizeInviteCode(rawCode)),
+        nextExpiry,
+        invitationId,
+      ]
     );
   });
 
-  const updated = listPoolInvitations(inviter.id).find((i) => i.id === invitationId)!;
+  const updated = (await listPoolInvitations(inviter.id)).find(
+    (i) => i.id === invitationId
+  )!;
   return { invitation: updated, rawToken, rawCode };
 }
 
-export function revokeInvitation(inviter: AuthProfile, invitationId: string): void {
-  const db = getDb();
-  const inv = plainRow<{ id: string; inviter_id: string; claimed_by: string | null }>(
-    db.prepare("SELECT id, inviter_id, claimed_by FROM pool_invitations WHERE id = ?").get(invitationId)
-  );
+export async function revokeInvitation(
+  inviter: AuthProfile,
+  invitationId: string
+): Promise<void> {
+  const inv = await dbQueryOne<{
+    id: string;
+    inviter_id: string;
+    claimed_by: string | null;
+  }>("SELECT id, inviter_id, claimed_by FROM pool_invitations WHERE id = ?", [
+    invitationId,
+  ]);
   if (!inv) throw new AuthError("Invitation not found.", 404);
   if (inv.inviter_id !== inviter.id) {
     throw new AuthError("Only the inviter can revoke.", 403);
   }
-  db.prepare("UPDATE pool_invitations SET status = 'revoked' WHERE id = ?").run(
-    invitationId
+  await dbExecute(
+    "UPDATE pool_invitations SET status = 'revoked' WHERE id = ?",
+    [invitationId]
   );
   if (inv.claimed_by) {
-    publishRealtimeEvent([inv.claimed_by], "invitation_updated", {
+    await publishRealtimeEvent([inv.claimed_by], "invitation_updated", {
       invitationId,
       status: "revoked",
     });
   }
 }
 
-export function declineInvitation(
+export async function declineInvitation(
   user: AuthProfile,
   input: { token?: string; code?: string }
-): void {
+): Promise<void> {
   const tokenClean = input.token?.trim();
   const codeClean = input.code ? normalizeInviteCode(input.code) : "";
   if (!tokenClean && !codeClean) {
     throw new AuthError("Token or code required.", 400);
   }
-  const db = getDb();
-  const inv = plainRow<{ id: string; inviter_id: string; status: string }>(
-    db
-      .prepare(
-        `SELECT id, inviter_id, status FROM pool_invitations
-         WHERE ${tokenClean ? "token_hash = ?" : "code_hash = ?"} LIMIT 1`
-      )
-      .get(tokenClean ? hashSecret(tokenClean) : hashSecret(codeClean))
+  const inv = await dbQueryOne<{
+    id: string;
+    inviter_id: string;
+    status: string;
+  }>(
+    `SELECT id, inviter_id, status FROM pool_invitations
+     WHERE ${tokenClean ? "token_hash = ?" : "code_hash = ?"} LIMIT 1`,
+    [tokenClean ? hashSecret(tokenClean) : hashSecret(codeClean)]
   );
   if (!inv) throw new AuthError("Invitation not found.", 404);
   if (inv.inviter_id === user.id) {
     throw new AuthError("Use revoke for your own invitation.", 400);
   }
   if (inv.status === "pending" || inv.status === "awaiting_inviter_approval") {
-    db.prepare("UPDATE pool_invitations SET status = 'declined' WHERE id = ?").run(
-      inv.id
+    await dbExecute(
+      "UPDATE pool_invitations SET status = 'declined' WHERE id = ?",
+      [inv.id]
     );
-    publishRealtimeEvent([inv.inviter_id], "invitation_updated", {
+    await publishRealtimeEvent([inv.inviter_id], "invitation_updated", {
       invitationId: inv.id,
       status: "declined",
     });
   }
 }
 
-function mapGrantRow(
-  r: Record<string, unknown> & {
-    id: string;
-    pool_id: string;
-    guardian_id: string;
-    caregiver_id: string;
-    status: GuardianSharingGrant["status"];
-    share_medicines: number;
-    share_meals: number;
-    share_games: number;
-    share_check_ins: number;
-    share_emergency: number;
-    approved_at: string | null;
-    revoked_at: string | null;
-    updated_at: string;
-  }
-): GuardianSharingGrant {
+interface GrantRow extends Record<string, unknown> {
+  id: string;
+  pool_id: string;
+  guardian_id: string;
+  caregiver_id: string;
+  status: GuardianSharingGrant["status"];
+  share_medicines: number | boolean;
+  share_meals: number | boolean;
+  share_games: number | boolean;
+  share_check_ins: number | boolean;
+  share_emergency: number | boolean;
+  approved_at: string | null;
+  revoked_at: string | null;
+  updated_at: string;
+}
+
+function mapGrantRow(r: GrantRow): GuardianSharingGrant {
   return {
     id: r.id,
     poolId: r.pool_id,
@@ -980,41 +988,23 @@ function mapGrantRow(
   };
 }
 
-export function listGrantsForUser(user: AuthProfile): GuardianSharingGrant[] {
-  const db = getDb();
+export async function listGrantsForUser(
+  user: AuthProfile
+): Promise<GuardianSharingGrant[]> {
   const whereCol =
     user.role === "guardian" ? "g.guardian_id = ?" : "g.caregiver_id = ?";
-  const rows = plainRows<
-    Record<string, unknown> & {
-      id: string;
-      pool_id: string;
-      guardian_id: string;
-      caregiver_id: string;
-      status: GuardianSharingGrant["status"];
-      share_medicines: number;
-      share_meals: number;
-      share_games: number;
-      share_check_ins: number;
-      share_emergency: number;
-      approved_at: string | null;
-      revoked_at: string | null;
-      updated_at: string;
-    }
-  >(
-    db
-      .prepare(
-        `SELECT g.*,
-                c.full_name AS caregiver_name, c.relationship_label AS caregiver_relationship, c.timezone AS caregiver_timezone,
-                p.full_name AS guardian_name, p.relationship_label AS guardian_relationship, p.timezone AS guardian_timezone
-         FROM guardian_sharing_grants g
-         JOIN profiles c ON c.id = g.caregiver_id
-         JOIN profiles p ON p.id = g.guardian_id
-         JOIN pool_memberships gm ON gm.pool_id = g.pool_id AND gm.user_id = g.guardian_id AND gm.status = 'active'
-         JOIN pool_memberships cm ON cm.pool_id = g.pool_id AND cm.user_id = g.caregiver_id AND cm.status = 'active'
-         WHERE ${whereCol}
-         ORDER BY g.updated_at DESC`
-      )
-      .all(user.id)
+  const rows = await dbQueryAll<GrantRow>(
+    `SELECT g.*,
+            c.full_name AS caregiver_name, c.relationship_label AS caregiver_relationship, c.timezone AS caregiver_timezone,
+            p.full_name AS guardian_name, p.relationship_label AS guardian_relationship, p.timezone AS guardian_timezone
+     FROM guardian_sharing_grants g
+     JOIN profiles c ON c.id = g.caregiver_id
+     JOIN profiles p ON p.id = g.guardian_id
+     JOIN pool_memberships gm ON gm.pool_id = g.pool_id AND gm.user_id = g.guardian_id AND gm.status = 'active'
+     JOIN pool_memberships cm ON cm.pool_id = g.pool_id AND cm.user_id = g.caregiver_id AND cm.status = 'active'
+     WHERE ${whereCol}
+     ORDER BY g.updated_at DESC`,
+    [user.id]
   );
   return rows.map(mapGrantRow);
 }
@@ -1034,59 +1024,41 @@ export async function updateGuardianGrant(
   assertGuardian(guardian);
   const nowIso = new Date().toISOString();
 
-  const { updated, wasRevoked } = runTransaction((db) => {
-    const existing = plainRow<{
-      id: string;
-      guardian_id: string;
-      caregiver_id: string;
-      status: GuardianSharingGrant["status"];
-      share_medicines: number;
-      share_meals: number;
-      share_games: number;
-      share_check_ins: number;
-      share_emergency: number;
-      approved_at: string | null;
-      revoked_at: string | null;
-    }>(
-      db.prepare("SELECT * FROM guardian_sharing_grants WHERE id = ?").get(grantId)
+  const { updated, wasRevoked } = await dbTransaction(async (tx) => {
+    const existing = await tx.queryOne<GrantRow>(
+      "SELECT * FROM guardian_sharing_grants WHERE id = ?",
+      [grantId]
     );
 
     if (!existing) throw new AuthError("Sharing grant not found.", 404);
     if (existing.guardian_id !== guardian.id) {
-      throw new AuthError("Only this Guardian can manage their sharing grant.", 403);
+      throw new AuthError(
+        "Only this Guardian can manage their sharing grant.",
+        403
+      );
     }
 
     const nextStatus = patch.status ?? existing.status;
     const nextMed =
       patch.shareMedicines !== undefined
-        ? patch.shareMedicines
-          ? 1
-          : 0
-        : existing.share_medicines;
+        ? Boolean(patch.shareMedicines)
+        : Boolean(existing.share_medicines);
     const nextMeals =
       patch.shareMeals !== undefined
-        ? patch.shareMeals
-          ? 1
-          : 0
-        : existing.share_meals;
+        ? Boolean(patch.shareMeals)
+        : Boolean(existing.share_meals);
     const nextGames =
       patch.shareGames !== undefined
-        ? patch.shareGames
-          ? 1
-          : 0
-        : existing.share_games;
+        ? Boolean(patch.shareGames)
+        : Boolean(existing.share_games);
     const nextCheck =
       patch.shareCheckIns !== undefined
-        ? patch.shareCheckIns
-          ? 1
-          : 0
-        : existing.share_check_ins;
+        ? Boolean(patch.shareCheckIns)
+        : Boolean(existing.share_check_ins);
     const nextEmerg =
       patch.shareEmergency !== undefined
-        ? patch.shareEmergency
-          ? 1
-          : 0
-        : existing.share_emergency;
+        ? Boolean(patch.shareEmergency)
+        : Boolean(existing.share_emergency);
 
     const approvedAt =
       nextStatus === "approved"
@@ -1094,29 +1066,31 @@ export async function updateGuardianGrant(
         : existing.approved_at;
     const revokedAt = nextStatus === "revoked" ? nowIso : null;
 
-    db.prepare(
+    await tx.execute(
       `UPDATE guardian_sharing_grants
        SET status = ?, share_medicines = ?, share_meals = ?, share_games = ?,
            share_check_ins = ?, share_emergency = ?, approved_at = ?, revoked_at = ?, updated_at = ?
-       WHERE id = ?`
-    ).run(
-      nextStatus,
-      nextMed,
-      nextMeals,
-      nextGames,
-      nextCheck,
-      nextEmerg,
-      approvedAt,
-      revokedAt,
-      nowIso,
-      grantId
+       WHERE id = ?`,
+      [
+        nextStatus,
+        nextMed,
+        nextMeals,
+        nextGames,
+        nextCheck,
+        nextEmerg,
+        approvedAt,
+        revokedAt,
+        nowIso,
+        grantId,
+      ]
     );
 
     // If revoked or specific categories disabled, purge unread notifications for those categories
     if (nextStatus === "revoked") {
-      db.prepare(
-        "DELETE FROM notifications WHERE recipient_id = ? AND guardian_id = ? AND category <> 'invites'"
-      ).run(existing.caregiver_id, guardian.id);
+      await tx.execute(
+        "DELETE FROM notifications WHERE recipient_id = ? AND guardian_id = ? AND category <> 'invites'",
+        [existing.caregiver_id, guardian.id]
+      );
     } else {
       const disabledCats: string[] = [];
       if (!nextMed) disabledCats.push("'medicines'");
@@ -1125,40 +1099,22 @@ export async function updateGuardianGrant(
       if (!nextCheck) disabledCats.push("'check_ins'");
       if (!nextEmerg) disabledCats.push("'sos'");
       if (disabledCats.length > 0) {
-        db.prepare(
-          `DELETE FROM notifications WHERE recipient_id = ? AND guardian_id = ? AND category IN (${disabledCats.join(",")})`
-        ).run(existing.caregiver_id, guardian.id);
+        await tx.execute(
+          `DELETE FROM notifications WHERE recipient_id = ? AND guardian_id = ? AND category IN (${disabledCats.join(",")})`,
+          [existing.caregiver_id, guardian.id]
+        );
       }
     }
 
-    const row = plainRow<
-      Record<string, unknown> & {
-        id: string;
-        pool_id: string;
-        guardian_id: string;
-        caregiver_id: string;
-        status: GuardianSharingGrant["status"];
-        share_medicines: number;
-        share_meals: number;
-        share_games: number;
-        share_check_ins: number;
-        share_emergency: number;
-        approved_at: string | null;
-        revoked_at: string | null;
-        updated_at: string;
-      }
-    >(
-      db
-        .prepare(
-          `SELECT g.*,
-                  c.full_name AS caregiver_name, c.relationship_label AS caregiver_relationship, c.timezone AS caregiver_timezone,
-                  p.full_name AS guardian_name, p.relationship_label AS guardian_relationship, p.timezone AS guardian_timezone
-           FROM guardian_sharing_grants g
-           JOIN profiles c ON c.id = g.caregiver_id
-           JOIN profiles p ON p.id = g.guardian_id
-           WHERE g.id = ?`
-        )
-        .get(grantId)
+    const row = await tx.queryOne<GrantRow>(
+      `SELECT g.*,
+              c.full_name AS caregiver_name, c.relationship_label AS caregiver_relationship, c.timezone AS caregiver_timezone,
+              p.full_name AS guardian_name, p.relationship_label AS guardian_relationship, p.timezone AS guardian_timezone
+       FROM guardian_sharing_grants g
+       JOIN profiles c ON c.id = g.caregiver_id
+       JOIN profiles p ON p.id = g.guardian_id
+       WHERE g.id = ?`,
+      [grantId]
     );
 
     return {
@@ -1168,11 +1124,15 @@ export async function updateGuardianGrant(
   });
 
   if (wasRevoked) {
-    publishRealtimeEvent([updated.caregiverId, guardian.id], "grant_revoked", {
-      grantId,
-      guardianId: guardian.id,
-      caregiverId: updated.caregiverId,
-    });
+    await publishRealtimeEvent(
+      [updated.caregiverId, guardian.id],
+      "grant_revoked",
+      {
+        grantId,
+        guardianId: guardian.id,
+        caregiverId: updated.caregiverId,
+      }
+    );
   } else {
     if (updated.status === "approved") {
       await createAndDispatchNotification({
@@ -1186,26 +1146,29 @@ export async function updateGuardianGrant(
         deepLink: "/caregiver",
       });
     }
-    publishRealtimeEvent([updated.caregiverId, guardian.id], "grant_updated", {
-      grantId,
-      guardianId: guardian.id,
-      status: updated.status,
-    });
+    await publishRealtimeEvent(
+      [updated.caregiverId, guardian.id],
+      "grant_updated",
+      {
+        grantId,
+        guardianId: guardian.id,
+        status: updated.status,
+      }
+    );
   }
 
   return updated;
 }
 
-export function ensureDoseOccurrencesForDate(
+export async function ensureDoseOccurrencesForDate(
   guardianId: string,
   guardianTz: string,
   localDate: string
-): DoseOccurrence[] {
-  const db = getDb();
+): Promise<DoseOccurrence[]> {
   const tz = normalizeTimezone(guardianTz);
   const nowIso = new Date().toISOString();
 
-  const activeSchedules = plainRows<{
+  const activeSchedules = await dbQueryAll<{
     id: string;
     label: string;
     generic_name: string;
@@ -1214,11 +1177,8 @@ export function ensureDoseOccurrencesForDate(
     reminder_time: string;
     strip_image: string;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM medication_schedules WHERE guardian_id = ? AND active = 1 ORDER BY reminder_time ASC"
-      )
-      .all(guardianId)
+    "SELECT * FROM medication_schedules WHERE guardian_id = ? AND active = TRUE ORDER BY reminder_time ASC",
+    [guardianId]
   );
 
   for (const sched of activeSchedules) {
@@ -1227,34 +1187,35 @@ export function ensureDoseOccurrencesForDate(
       sched.reminder_time,
       tz
     );
-    db.prepare(
+    await dbExecute(
       `INSERT INTO dose_occurrences (
         id, schedule_id, guardian_id, local_date, scheduled_time, scheduled_for_utc,
         label_snapshot, generic_name_snapshot, dosage_snapshot, instructions_snapshot,
         strip_image_snapshot, status, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)
-      ON CONFLICT (schedule_id, local_date) DO NOTHING`
-    ).run(
-      crypto.randomUUID(),
-      sched.id,
-      guardianId,
-      localDate,
-      sched.reminder_time,
-      scheduledForUtc,
-      sched.label,
-      sched.generic_name,
-      sched.dosage,
-      sched.instructions,
-      sched.strip_image,
-      nowIso,
-      nowIso
+      ON CONFLICT (schedule_id, local_date) DO NOTHING`,
+      [
+        crypto.randomUUID(),
+        sched.id,
+        guardianId,
+        localDate,
+        sched.reminder_time,
+        scheduledForUtc,
+        sched.label,
+        sched.generic_name,
+        sched.dosage,
+        sched.instructions,
+        sched.strip_image,
+        nowIso,
+        nowIso,
+      ]
     );
   }
 
   return listDoseOccurrencesForDate(guardianId, localDate);
 }
 
-function mapDoseRow(r: {
+interface DoseRow extends Record<string, unknown> {
   id: string;
   schedule_id: string | null;
   guardian_id: string;
@@ -1271,7 +1232,9 @@ function mapDoseRow(r: {
   confirmed_at_utc: string | null;
   confirmed_source: string | null;
   updated_at: string;
-}): DoseOccurrence {
+}
+
+function mapDoseRow(r: DoseRow): DoseOccurrence {
   const occ: DoseOccurrence = {
     id: r.id,
     scheduleId: r.schedule_id,
@@ -1294,43 +1257,21 @@ function mapDoseRow(r: {
   return occ;
 }
 
-export function listDoseOccurrencesForDate(
+export async function listDoseOccurrencesForDate(
   guardianId: string,
   localDate: string
-): DoseOccurrence[] {
-  const db = getDb();
-  const rows = plainRows<{
-    id: string;
-    schedule_id: string | null;
-    guardian_id: string;
-    local_date: string;
-    scheduled_time: string;
-    scheduled_for_utc: string;
-    label_snapshot: string;
-    generic_name_snapshot: string;
-    dosage_snapshot: string;
-    instructions_snapshot: string;
-    strip_image_snapshot: string;
-    status: DoseStatus;
-    snoozed_until_utc: string | null;
-    confirmed_at_utc: string | null;
-    confirmed_source: string | null;
-    updated_at: string;
-  }>(
-    db
-      .prepare(
-        "SELECT * FROM dose_occurrences WHERE guardian_id = ? AND local_date = ? ORDER BY scheduled_time ASC"
-      )
-      .all(guardianId, localDate)
+): Promise<DoseOccurrence[]> {
+  const rows = await dbQueryAll<DoseRow>(
+    "SELECT * FROM dose_occurrences WHERE guardian_id = ? AND local_date = ? ORDER BY scheduled_time ASC",
+    [guardianId, localDate]
   );
   return rows.map(mapDoseRow);
 }
 
-export function listMedicationSchedules(
+export async function listMedicationSchedules(
   guardianId: string
-): MedicationSchedule[] {
-  const db = getDb();
-  const rows = plainRows<{
+): Promise<MedicationSchedule[]> {
+  const rows = await dbQueryAll<{
     id: string;
     guardian_id: string;
     label: string;
@@ -1341,14 +1282,11 @@ export function listMedicationSchedules(
     strip_image: string;
     child_voice_script_bn: string;
     recorded_audio_url: string | null;
-    active: number;
+    active: number | boolean;
     created_at: string;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM medication_schedules WHERE guardian_id = ? AND active = 1 ORDER BY reminder_time ASC"
-      )
-      .all(guardianId)
+    "SELECT * FROM medication_schedules WHERE guardian_id = ? AND active = TRUE ORDER BY reminder_time ASC",
+    [guardianId]
   );
   return rows.map((r) => ({
     id: r.id,
@@ -1366,7 +1304,7 @@ export function listMedicationSchedules(
   }));
 }
 
-export function createMedicationSchedule(
+export async function createMedicationSchedule(
   guardian: AuthProfile,
   input: {
     label: string;
@@ -1377,9 +1315,8 @@ export function createMedicationSchedule(
     stripImage?: string;
     childVoiceScriptBn?: string;
   }
-): MedicationSchedule {
+): Promise<MedicationSchedule> {
   assertGuardian(guardian);
-  const db = getDb();
   const id = crypto.randomUUID();
   const now = new Date();
   const nowIso = now.toISOString();
@@ -1392,30 +1329,34 @@ export function createMedicationSchedule(
     input.childVoiceScriptBn?.trim() ||
     `${guardian.displayName}, এখন ${label} খাওয়ার সময় হয়েছে।`;
 
-  db.prepare(
+  await dbExecute(
     `INSERT INTO medication_schedules (
       id, guardian_id, label, generic_name, dosage, instructions, reminder_time,
       strip_image, child_voice_script_bn, active, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
-  ).run(
-    id,
-    guardian.id,
-    label,
-    genericName,
-    dosage,
-    instructions,
-    input.reminderTime,
-    stripImage,
-    childVoiceScriptBn,
-    nowIso
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?)`,
+    [
+      id,
+      guardian.id,
+      label,
+      genericName,
+      dosage,
+      instructions,
+      input.reminderTime,
+      stripImage,
+      childVoiceScriptBn,
+      nowIso,
+    ]
   );
 
   // Generate today's occurrence immediately
   const todayLocal = getLocalDateInTimezone(now, guardian.timezone);
-  ensureDoseOccurrencesForDate(guardian.id, guardian.timezone, todayLocal);
+  await ensureDoseOccurrencesForDate(guardian.id, guardian.timezone, todayLocal);
 
-  const caregivers = getApprovedCaregiversForGuardian(guardian.id, "medicines");
-  publishRealtimeEvent([...caregivers, guardian.id], "medication_updated", {
+  const caregivers = await getApprovedCaregiversForGuardian(
+    guardian.id,
+    "medicines"
+  );
+  await publishRealtimeEvent([...caregivers, guardian.id], "medication_updated", {
     guardianId: guardian.id,
     scheduleId: id,
   });
@@ -1436,7 +1377,7 @@ export function createMedicationSchedule(
   };
 }
 
-export function updateMedicationSchedule(
+export async function updateMedicationSchedule(
   guardian: AuthProfile,
   scheduleId: string,
   patch: {
@@ -1447,10 +1388,9 @@ export function updateMedicationSchedule(
     reminderTime?: string;
     recordedAudioUrl?: string | null;
   }
-): MedicationSchedule {
+): Promise<MedicationSchedule> {
   assertGuardian(guardian);
-  const db = getDb();
-  const existing = plainRow<{
+  const existing = await dbQueryOne<{
     id: string;
     guardian_id: string;
     label: string;
@@ -1461,14 +1401,11 @@ export function updateMedicationSchedule(
     strip_image: string;
     child_voice_script_bn: string;
     recorded_audio_url: string | null;
-    active: number;
+    active: number | boolean;
     created_at: string;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM medication_schedules WHERE id = ? AND guardian_id = ?"
-      )
-      .get(scheduleId, guardian.id)
+    "SELECT * FROM medication_schedules WHERE id = ? AND guardian_id = ?",
+    [scheduleId, guardian.id]
   );
   if (!existing) throw new AuthError("Medication schedule not found.", 404);
 
@@ -1482,34 +1419,47 @@ export function updateMedicationSchedule(
       ? patch.recordedAudioUrl
       : existing.recorded_audio_url;
 
-  db.prepare(
+  await dbExecute(
     `UPDATE medication_schedules
      SET label = ?, generic_name = ?, dosage = ?, instructions = ?, reminder_time = ?, recorded_audio_url = ?
-     WHERE id = ?`
-  ).run(nextLabel, nextGeneric, nextDosage, nextInstructions, nextTime, nextAudio, scheduleId);
+     WHERE id = ?`,
+    [
+      nextLabel,
+      nextGeneric,
+      nextDosage,
+      nextInstructions,
+      nextTime,
+      nextAudio,
+      scheduleId,
+    ]
+  );
 
   // Only update today's UNCONFIRMED occurrence snapshot so historical confirmed doses stay immutable
   const todayLocal = getLocalDateInTimezone(new Date(), guardian.timezone);
   const newUtc = localDateTimeToUtcIso(todayLocal, nextTime, guardian.timezone);
-  db.prepare(
+  await dbExecute(
     `UPDATE dose_occurrences
      SET label_snapshot = ?, generic_name_snapshot = ?, dosage_snapshot = ?,
          instructions_snapshot = ?, scheduled_time = ?, scheduled_for_utc = ?, updated_at = ?
-     WHERE schedule_id = ? AND local_date = ? AND status = 'scheduled'`
-  ).run(
-    nextLabel,
-    nextGeneric,
-    nextDosage,
-    nextInstructions,
-    nextTime,
-    newUtc,
-    new Date().toISOString(),
-    scheduleId,
-    todayLocal
+     WHERE schedule_id = ? AND local_date = ? AND status = 'scheduled'`,
+    [
+      nextLabel,
+      nextGeneric,
+      nextDosage,
+      nextInstructions,
+      nextTime,
+      newUtc,
+      new Date().toISOString(),
+      scheduleId,
+      todayLocal,
+    ]
   );
 
-  const caregivers = getApprovedCaregiversForGuardian(guardian.id, "medicines");
-  publishRealtimeEvent([...caregivers, guardian.id], "medication_updated", {
+  const caregivers = await getApprovedCaregiversForGuardian(
+    guardian.id,
+    "medicines"
+  );
+  await publishRealtimeEvent([...caregivers, guardian.id], "medication_updated", {
     guardianId: guardian.id,
     scheduleId,
   });
@@ -1530,32 +1480,34 @@ export function updateMedicationSchedule(
   };
 }
 
-export function archiveMedicationSchedule(
+export async function archiveMedicationSchedule(
   guardian: AuthProfile,
   scheduleId: string
-): void {
+): Promise<void> {
   assertGuardian(guardian);
-  const db = getDb();
   const now = new Date();
   const nowIso = now.toISOString();
-  const res = db
-    .prepare(
-      "UPDATE medication_schedules SET active = 0, archived_at = ? WHERE id = ? AND guardian_id = ?"
-    )
-    .run(nowIso, scheduleId, guardian.id);
+  const res = await dbExecute(
+    "UPDATE medication_schedules SET active = FALSE, archived_at = ? WHERE id = ? AND guardian_id = ?",
+    [nowIso, scheduleId, guardian.id]
+  );
 
-  if (Number(res.changes) === 0) {
+  if (res.rowCount === 0) {
     throw new AuthError("Medication schedule not found.", 404);
   }
 
   // Remove today's unconfirmed future occurrence only; preserve all confirmed/historical records!
   const todayLocal = getLocalDateInTimezone(now, guardian.timezone);
-  db.prepare(
-    "DELETE FROM dose_occurrences WHERE schedule_id = ? AND local_date = ? AND status = 'scheduled'"
-  ).run(scheduleId, todayLocal);
+  await dbExecute(
+    "DELETE FROM dose_occurrences WHERE schedule_id = ? AND local_date = ? AND status = 'scheduled'",
+    [scheduleId, todayLocal]
+  );
 
-  const caregivers = getApprovedCaregiversForGuardian(guardian.id, "medicines");
-  publishRealtimeEvent([...caregivers, guardian.id], "medication_updated", {
+  const caregivers = await getApprovedCaregiversForGuardian(
+    guardian.id,
+    "medicines"
+  );
+  await publishRealtimeEvent([...caregivers, guardian.id], "medication_updated", {
     guardianId: guardian.id,
     scheduleId,
   });
@@ -1576,115 +1528,123 @@ export async function performDoseAction(
   const now = new Date();
   const nowIso = now.toISOString();
 
-  const { occurrence, changed, previousStatus } = runTransaction((db) => {
-    // Idempotency check prevents duplicate confirmations on double-taps/retries
-    if (input.idempotencyKey) {
-      const dup = plainRow<Parameters<typeof mapDoseRow>[0]>(
-        db
-          .prepare(
-            "SELECT * FROM dose_occurrences WHERE guardian_id = ? AND idempotency_key = ? LIMIT 1"
-          )
-          .get(guardian.id, input.idempotencyKey)
-      );
-      if (dup) {
-        return {
-          occurrence: mapDoseRow(dup),
-          changed: false,
-          previousStatus: dup.status,
-        };
-      }
-    }
-
-    const row = plainRow<Parameters<typeof mapDoseRow>[0]>(
-      db
-        .prepare(
-          "SELECT * FROM dose_occurrences WHERE id = ? AND guardian_id = ?"
-        )
-        .get(occurrenceId, guardian.id)
-    );
-    if (!row) throw new AuthError("Dose occurrence not found.", 404);
-
-    const prevStatus = row.status;
-
-    if (input.action === "snooze") {
-      if (row.status === "taken") {
-        throw new AuthError(
-          "Cannot snooze a dose that is already confirmed taken.",
-          409
+  const { occurrence, changed, previousStatus } = await dbTransaction(
+    async (tx) => {
+      // Idempotency check prevents duplicate confirmations on double-taps/retries
+      if (input.idempotencyKey) {
+        const dup = await tx.queryOne<DoseRow>(
+          "SELECT * FROM dose_occurrences WHERE guardian_id = ? AND idempotency_key = ? LIMIT 1",
+          [guardian.id, input.idempotencyKey]
         );
-      }
-      const mins = Math.min(180, Math.max(5, input.snoozeMinutes ?? 15));
-      const snoozeUntil = new Date(now.getTime() + mins * 60_000).toISOString();
-      db.prepare(
-        "UPDATE dose_occurrences SET snoozed_until_utc = ?, updated_at = ? WHERE id = ?"
-      ).run(snoozeUntil, nowIso, occurrenceId);
-    } else {
-      const nextStatus: DoseStatus =
-        input.action === "take"
-          ? "taken"
-          : input.action === "skip"
-            ? "skipped"
-            : "scheduled";
-
-      // If already in that exact status and not a correction, avoid duplicate writes
-      if (prevStatus === nextStatus) {
-        return {
-          occurrence: mapDoseRow(row),
-          changed: false,
-          previousStatus: prevStatus,
-        };
+        if (dup) {
+          return {
+            occurrence: mapDoseRow(dup),
+            changed: false,
+            previousStatus: dup.status,
+          };
+        }
       }
 
-      const confirmedAt = nextStatus === "scheduled" ? null : nowIso;
-      const source =
-        nextStatus === "scheduled"
-          ? "guardian_correction"
-          : input.source ?? (prevStatus !== "scheduled" ? "guardian_correction" : "guardian_tap");
-
-      db.prepare(
-        `UPDATE dose_occurrences
-         SET status = ?, snoozed_until_utc = NULL, confirmed_at_utc = ?,
-             confirmed_source = ?, idempotency_key = ?, updated_at = ?
-         WHERE id = ?`
-      ).run(
-        nextStatus,
-        confirmedAt,
-        source,
-        input.idempotencyKey ?? null,
-        nowIso,
-        occurrenceId
+      const row = await tx.queryOne<DoseRow>(
+        "SELECT * FROM dose_occurrences WHERE id = ? AND guardian_id = ?",
+        [occurrenceId, guardian.id]
       );
+      if (!row) throw new AuthError("Dose occurrence not found.", 404);
 
-      if (prevStatus !== "scheduled" || nextStatus === "scheduled") {
-        db.prepare(
-          `INSERT INTO dose_corrections (
-            id, occurrence_id, guardian_id, previous_status, new_status, reason, corrected_at_utc
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
-        ).run(
-          crypto.randomUUID(),
-          occurrenceId,
-          guardian.id,
-          prevStatus,
-          nextStatus,
-          (input.reason ?? "").trim(),
-          nowIso
+      const prevStatus = row.status;
+
+      if (input.action === "snooze") {
+        if (row.status === "taken") {
+          throw new AuthError(
+            "Cannot snooze a dose that is already confirmed taken.",
+            409
+          );
+        }
+        const mins = Math.min(180, Math.max(5, input.snoozeMinutes ?? 15));
+        const snoozeUntil = new Date(
+          now.getTime() + mins * 60_000
+        ).toISOString();
+        await tx.execute(
+          "UPDATE dose_occurrences SET snoozed_until_utc = ?, updated_at = ? WHERE id = ?",
+          [snoozeUntil, nowIso, occurrenceId]
         );
-      }
-    }
+      } else {
+        const nextStatus: DoseStatus =
+          input.action === "take"
+            ? "taken"
+            : input.action === "skip"
+              ? "skipped"
+              : "scheduled";
 
-    const updated = plainRow<Parameters<typeof mapDoseRow>[0]>(
-      db.prepare("SELECT * FROM dose_occurrences WHERE id = ?").get(occurrenceId)
-    );
-    return {
-      occurrence: mapDoseRow(updated!),
-      changed: true,
-      previousStatus: prevStatus,
-    };
-  });
+        // If already in that exact status and not a correction, avoid duplicate writes
+        if (prevStatus === nextStatus) {
+          return {
+            occurrence: mapDoseRow(row),
+            changed: false,
+            previousStatus: prevStatus,
+          };
+        }
+
+        const confirmedAt = nextStatus === "scheduled" ? null : nowIso;
+        const source =
+          nextStatus === "scheduled"
+            ? "guardian_correction"
+            : input.source ??
+              (prevStatus !== "scheduled"
+                ? "guardian_correction"
+                : "guardian_tap");
+
+        await tx.execute(
+          `UPDATE dose_occurrences
+           SET status = ?, snoozed_until_utc = NULL, confirmed_at_utc = ?,
+               confirmed_source = ?, idempotency_key = ?, updated_at = ?
+           WHERE id = ?`,
+          [
+            nextStatus,
+            confirmedAt,
+            source,
+            input.idempotencyKey ?? null,
+            nowIso,
+            occurrenceId,
+          ]
+        );
+
+        if (prevStatus !== "scheduled" || nextStatus === "scheduled") {
+          await tx.execute(
+            `INSERT INTO dose_corrections (
+              id, occurrence_id, guardian_id, previous_status, new_status, reason, corrected_at_utc
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [
+              crypto.randomUUID(),
+              occurrenceId,
+              guardian.id,
+              prevStatus,
+              nextStatus,
+              (input.reason ?? "").trim(),
+              nowIso,
+            ]
+          );
+        }
+      }
+
+      const updated = await tx.queryOne<DoseRow>(
+        "SELECT * FROM dose_occurrences WHERE id = ?",
+        [occurrenceId]
+      );
+      return {
+        occurrence: mapDoseRow(updated!),
+        changed: true,
+        previousStatus: prevStatus,
+      };
+    }
+  );
 
   if (changed) {
-    const caregivers = getApprovedCaregiversForGuardian(guardian.id, "medicines");
-    publishRealtimeEvent([...caregivers, guardian.id], "dose_updated", {
+    const caregivers = await getApprovedCaregiversForGuardian(
+      guardian.id,
+      "medicines"
+    );
+    await publishRealtimeEvent([...caregivers, guardian.id], "dose_updated", {
       guardianId: guardian.id,
       occurrenceId: occurrence.id,
       status: occurrence.status,
@@ -1732,27 +1692,27 @@ export async function logMealEntry(
   }
 ): Promise<MealLog> {
   assertGuardian(guardian);
-  const db = getDb();
   const now = new Date();
   const nowIso = now.toISOString();
   const localDate = getLocalDateInTimezone(now, guardian.timezone);
   const id = crypto.randomUUID();
   const foodNote = (input.foodNote ?? "").trim();
 
-  db.prepare(
+  await dbExecute(
     `INSERT INTO meal_logs (
-      id, guardian_id, local_date, meal_slot, adequacy, food_note, photo_url, logged_at_utc, updated_at_utc
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    guardian.id,
-    localDate,
-    input.mealSlot,
-    input.adequacy,
-    foodNote,
-    input.photoUrl ?? null,
-    nowIso,
-    nowIso
+      id, guardian_id, local_date, meal_slot, adequacy, food_note, photo_url, logged_at_utc, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      guardian.id,
+      localDate,
+      input.mealSlot,
+      input.adequacy,
+      foodNote,
+      input.photoUrl ?? null,
+      nowIso,
+      nowIso,
+    ]
   );
 
   const entry: MealLog = {
@@ -1767,8 +1727,11 @@ export async function logMealEntry(
     updatedAtUtc: nowIso,
   };
 
-  const caregivers = getApprovedCaregiversForGuardian(guardian.id, "meals");
-  publishRealtimeEvent([...caregivers, guardian.id], "meal_updated", {
+  const caregivers = await getApprovedCaregiversForGuardian(
+    guardian.id,
+    "meals"
+  );
+  await publishRealtimeEvent([...caregivers, guardian.id], "meal_updated", {
     guardianId: guardian.id,
     mealId: id,
     adequacy: input.adequacy,
@@ -1808,14 +1771,13 @@ export async function logMealEntry(
   return entry;
 }
 
-export function updateMealEntry(
+export async function updateMealEntry(
   guardian: AuthProfile,
   mealId: string,
   patch: { mealSlot?: MealSlot; adequacy?: MealAdequacy; foodNote?: string }
-): MealLog {
+): Promise<MealLog> {
   assertGuardian(guardian);
-  const db = getDb();
-  const existing = plainRow<{
+  const existing = await dbQueryOne<{
     id: string;
     guardian_id: string;
     local_date: string;
@@ -1824,11 +1786,10 @@ export function updateMealEntry(
     food_note: string;
     photo_url: string | null;
     logged_at_utc: string;
-  }>(
-    db
-      .prepare("SELECT * FROM meal_logs WHERE id = ? AND guardian_id = ?")
-      .get(mealId, guardian.id)
-  );
+  }>("SELECT * FROM meal_logs WHERE id = ? AND guardian_id = ?", [
+    mealId,
+    guardian.id,
+  ]);
   if (!existing) throw new AuthError("Meal entry not found.", 404);
 
   const nowIso = new Date().toISOString();
@@ -1837,12 +1798,16 @@ export function updateMealEntry(
   const nextNote =
     patch.foodNote !== undefined ? patch.foodNote.trim() : existing.food_note;
 
-  db.prepare(
-    "UPDATE meal_logs SET meal_slot = ?, adequacy = ?, food_note = ?, updated_at_utc = ? WHERE id = ?"
-  ).run(nextSlot, nextAdequacy, nextNote, nowIso, mealId);
+  await dbExecute(
+    "UPDATE meal_logs SET meal_slot = ?, adequacy = ?, food_note = ?, updated_at = ? WHERE id = ?",
+    [nextSlot, nextAdequacy, nextNote, nowIso, mealId]
+  );
 
-  const caregivers = getApprovedCaregiversForGuardian(guardian.id, "meals");
-  publishRealtimeEvent([...caregivers, guardian.id], "meal_updated", {
+  const caregivers = await getApprovedCaregiversForGuardian(
+    guardian.id,
+    "meals"
+  );
+  await publishRealtimeEvent([...caregivers, guardian.id], "meal_updated", {
     guardianId: guardian.id,
     mealId,
   });
@@ -1860,16 +1825,22 @@ export function updateMealEntry(
   };
 }
 
-export function deleteMealEntry(guardian: AuthProfile, mealId: string): void {
+export async function deleteMealEntry(
+  guardian: AuthProfile,
+  mealId: string
+): Promise<void> {
   assertGuardian(guardian);
-  const db = getDb();
-  const res = db
-    .prepare("DELETE FROM meal_logs WHERE id = ? AND guardian_id = ?")
-    .run(mealId, guardian.id);
-  if (Number(res.changes) === 0) throw new AuthError("Meal entry not found.", 404);
+  const res = await dbExecute(
+    "DELETE FROM meal_logs WHERE id = ? AND guardian_id = ?",
+    [mealId, guardian.id]
+  );
+  if (res.rowCount === 0) throw new AuthError("Meal entry not found.", 404);
 
-  const caregivers = getApprovedCaregiversForGuardian(guardian.id, "meals");
-  publishRealtimeEvent([...caregivers, guardian.id], "meal_updated", {
+  const caregivers = await getApprovedCaregiversForGuardian(
+    guardian.id,
+    "meals"
+  );
+  await publishRealtimeEvent([...caregivers, guardian.id], "meal_updated", {
     guardianId: guardian.id,
     mealId,
   });
@@ -1886,54 +1857,52 @@ export async function recordGameSessionEvent(
   }
 ): Promise<GameSession> {
   assertGuardian(guardian);
-  const db = getDb();
   const now = new Date();
   const nowIso = now.toISOString();
   const localDate = getLocalDateInTimezone(now, guardian.timezone);
-  const delta = Math.max(0, Math.min(120, Math.round(input.activeSecondsDelta ?? 0)));
+  const delta = Math.max(
+    0,
+    Math.min(120, Math.round(input.activeSecondsDelta ?? 0))
+  );
 
   let sessionId = input.sessionId;
   if (input.action === "start") {
     // Close any prior dangling 'playing' session for this guardian cleanly
-    db.prepare(
+    await dbExecute(
       `UPDATE game_sessions
        SET status = 'paused', ended_at_utc = COALESCE(ended_at_utc, ?)
-       WHERE guardian_id = ? AND status = 'playing'`
-    ).run(nowIso, guardian.id);
+       WHERE guardian_id = ? AND status = 'playing'`,
+      [nowIso, guardian.id]
+    );
 
     sessionId = crypto.randomUUID();
-    db.prepare(
+    await dbExecute(
       `INSERT INTO game_sessions (
         id, guardian_id, game_kind, game_title, local_date, status,
         active_seconds, started_at_utc, last_activity_at_utc, ended_at_utc
-      ) VALUES (?, ?, ?, ?, ?, 'playing', 0, ?, ?, NULL)`
-    ).run(
-      sessionId,
-      guardian.id,
-      input.gameKind,
-      input.gameTitle,
-      localDate,
-      nowIso,
-      nowIso
+      ) VALUES (?, ?, ?, ?, ?, 'playing', 0, ?, ?, NULL)`,
+      [
+        sessionId,
+        guardian.id,
+        input.gameKind,
+        input.gameTitle,
+        localDate,
+        nowIso,
+        nowIso,
+      ]
     );
   } else {
     if (!sessionId) {
-      const latestPlaying = plainRow<{ id: string }>(
-        db
-          .prepare(
-            "SELECT id FROM game_sessions WHERE guardian_id = ? AND status = 'playing' ORDER BY last_activity_at_utc DESC LIMIT 1"
-          )
-          .get(guardian.id)
+      const latestPlaying = await dbQueryOne<{ id: string }>(
+        "SELECT id FROM game_sessions WHERE guardian_id = ? AND status = 'playing' ORDER BY last_activity_at_utc DESC LIMIT 1",
+        [guardian.id]
       );
       if (latestPlaying) {
         sessionId = latestPlaying.id;
       } else {
-        const latestAny = plainRow<{ id: string }>(
-          db
-            .prepare(
-              "SELECT id FROM game_sessions WHERE guardian_id = ? ORDER BY last_activity_at_utc DESC LIMIT 1"
-            )
-            .get(guardian.id)
+        const latestAny = await dbQueryOne<{ id: string }>(
+          "SELECT id FROM game_sessions WHERE guardian_id = ? ORDER BY last_activity_at_utc DESC LIMIT 1",
+          [guardian.id]
         );
         sessionId = latestAny?.id;
       }
@@ -1943,10 +1912,9 @@ export async function recordGameSessionEvent(
       throw new AuthError("Game session not found.", 404);
     }
 
-    const existing = plainRow<{ id: string; status: string }>(
-      db
-        .prepare("SELECT id, status FROM game_sessions WHERE id = ? AND guardian_id = ?")
-        .get(sessionId, guardian.id)
+    const existing = await dbQueryOne<{ id: string; status: string }>(
+      "SELECT id, status FROM game_sessions WHERE id = ? AND guardian_id = ?",
+      [sessionId, guardian.id]
     );
     if (!existing) throw new AuthError("Game session not found.", 404);
 
@@ -1962,23 +1930,25 @@ export async function recordGameSessionEvent(
     const endedAt =
       nextStatus === "completed" || nextStatus === "abandoned" ? nowIso : null;
 
-    db.prepare(
+    await dbExecute(
       `UPDATE game_sessions
        SET status = ?, active_seconds = active_seconds + ?,
            last_activity_at_utc = ?, ended_at_utc = COALESCE(?, ended_at_utc)
-       WHERE id = ?`
-    ).run(nextStatus, delta, nowIso, endedAt, sessionId);
+       WHERE id = ?`,
+      [nextStatus, delta, nowIso, endedAt, sessionId]
+    );
 
     if (nextStatus === "paused" || nextStatus === "abandoned") {
-      db.prepare(
+      await dbExecute(
         `UPDATE game_sessions
          SET status = ?, ended_at_utc = COALESCE(ended_at_utc, ?)
-         WHERE guardian_id = ? AND status = 'playing' AND id != ?`
-      ).run(nextStatus, nowIso, guardian.id, sessionId);
+         WHERE guardian_id = ? AND status = 'playing' AND id != ?`,
+        [nextStatus, nowIso, guardian.id, sessionId]
+      );
     }
   }
 
-  const row = plainRow<{
+  const row = await dbQueryOne<{
     id: string;
     guardian_id: string;
     game_kind: string;
@@ -1989,7 +1959,7 @@ export async function recordGameSessionEvent(
     started_at_utc: string;
     last_activity_at_utc: string;
     ended_at_utc: string | null;
-  }>(db.prepare("SELECT * FROM game_sessions WHERE id = ?").get(sessionId));
+  }>("SELECT * FROM game_sessions WHERE id = ?", [sessionId]);
 
   const session: GameSession = {
     id: row!.id,
@@ -1998,7 +1968,7 @@ export async function recordGameSessionEvent(
     gameTitle: row!.game_title,
     localDate: row!.local_date,
     status: row!.status,
-    activeSeconds: row!.active_seconds,
+    activeSeconds: Number(row!.active_seconds),
     startedAtUtc: row!.started_at_utc,
     lastActivityAtUtc: row!.last_activity_at_utc,
     endedAtUtc: row!.ended_at_utc,
@@ -2008,8 +1978,11 @@ export async function recordGameSessionEvent(
     }),
   };
 
-  const caregivers = getApprovedCaregiversForGuardian(guardian.id, "games");
-  publishRealtimeEvent([...caregivers, guardian.id], "game_updated", {
+  const caregivers = await getApprovedCaregiversForGuardian(
+    guardian.id,
+    "games"
+  );
+  await publishRealtimeEvent([...caregivers, guardian.id], "game_updated", {
     guardianId: guardian.id,
     sessionId: session.id,
     status: session.status,
@@ -2049,7 +2022,6 @@ export async function recordCheckIn(
   }
 ): Promise<CheckInRecord> {
   assertGuardian(guardian);
-  const db = getDb();
   const now = new Date();
   const nowIso = now.toISOString();
   const localDate = getLocalDateInTimezone(now, guardian.timezone);
@@ -2057,20 +2029,21 @@ export async function recordCheckIn(
   const isUrgent = Boolean(input.isUrgent || input.kind === "symptom");
   const note = (input.note ?? "").trim();
 
-  db.prepare(
+  await dbExecute(
     `INSERT INTO check_ins (
       id, guardian_id, local_date, kind, mood, symptom_code, note, is_urgent, created_at_utc
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    guardian.id,
-    localDate,
-    input.kind,
-    input.mood ?? null,
-    input.symptomCode ?? null,
-    note,
-    isUrgent ? 1 : 0,
-    nowIso
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      guardian.id,
+      localDate,
+      input.kind,
+      input.mood ?? null,
+      input.symptomCode ?? null,
+      note,
+      isUrgent,
+      nowIso,
+    ]
   );
 
   const record: CheckInRecord = {
@@ -2085,8 +2058,11 @@ export async function recordCheckIn(
     createdAtUtc: nowIso,
   };
 
-  const caregivers = getApprovedCaregiversForGuardian(guardian.id, "check_ins");
-  publishRealtimeEvent([...caregivers, guardian.id], "checkin_created", {
+  const caregivers = await getApprovedCaregiversForGuardian(
+    guardian.id,
+    "check_ins"
+  );
+  await publishRealtimeEvent([...caregivers, guardian.id], "checkin_created", {
     guardianId: guardian.id,
     checkInId: id,
     kind: input.kind,
@@ -2115,21 +2091,20 @@ export async function recordCheckIn(
   return record;
 }
 
-export function getGuardianTodayPayload(
+export async function getGuardianTodayPayload(
   guardian: AuthProfile
-): GuardianTodayPayload {
+): Promise<GuardianTodayPayload> {
   assertGuardian(guardian);
-  const db = getDb();
   const now = new Date();
   const localDate = getLocalDateInTimezone(now, guardian.timezone);
-  const doses = ensureDoseOccurrencesForDate(
+  const doses = await ensureDoseOccurrencesForDate(
     guardian.id,
     guardian.timezone,
     localDate
   );
-  const schedules = listMedicationSchedules(guardian.id);
+  const schedules = await listMedicationSchedules(guardian.id);
 
-  const corrections = plainRows<{
+  const correctionRows = await dbQueryAll<{
     id: string;
     occurrence_id: string;
     guardian_id: string;
@@ -2138,12 +2113,10 @@ export function getGuardianTodayPayload(
     reason: string;
     corrected_at_utc: string;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM dose_corrections WHERE guardian_id = ? ORDER BY corrected_at_utc DESC LIMIT 20"
-      )
-      .all(guardian.id)
-  ).map((c) => ({
+    "SELECT * FROM dose_corrections WHERE guardian_id = ? ORDER BY corrected_at_utc DESC LIMIT 20",
+    [guardian.id]
+  );
+  const corrections = correctionRows.map((c) => ({
     id: c.id,
     occurrenceId: c.occurrence_id,
     guardianId: c.guardian_id,
@@ -2153,7 +2126,7 @@ export function getGuardianTodayPayload(
     correctedAtUtc: c.corrected_at_utc,
   }));
 
-  const meals = plainRows<{
+  const mealRows = await dbQueryAll<{
     id: string;
     guardian_id: string;
     local_date: string;
@@ -2162,14 +2135,12 @@ export function getGuardianTodayPayload(
     food_note: string;
     photo_url: string | null;
     logged_at_utc: string;
-    updated_at_utc: string;
+    updated_at: string;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM meal_logs WHERE guardian_id = ? AND local_date = ? ORDER BY logged_at_utc DESC"
-      )
-      .all(guardian.id, localDate)
-  ).map((m) => ({
+    "SELECT * FROM meal_logs WHERE guardian_id = ? AND local_date = ? ORDER BY logged_at_utc DESC",
+    [guardian.id, localDate]
+  );
+  const meals = mealRows.map((m) => ({
     id: m.id,
     guardianId: m.guardian_id,
     localDate: m.local_date,
@@ -2178,10 +2149,10 @@ export function getGuardianTodayPayload(
     foodNote: m.food_note,
     photoUrl: m.photo_url,
     loggedAtUtc: m.logged_at_utc,
-    updatedAtUtc: m.updated_at_utc,
+    updatedAtUtc: m.updated_at,
   }));
 
-  const games = plainRows<{
+  const gameRows = await dbQueryAll<{
     id: string;
     guardian_id: string;
     game_kind: string;
@@ -2193,19 +2164,17 @@ export function getGuardianTodayPayload(
     last_activity_at_utc: string;
     ended_at_utc: string | null;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM game_sessions WHERE guardian_id = ? AND local_date = ? ORDER BY last_activity_at_utc DESC LIMIT 10"
-      )
-      .all(guardian.id, localDate)
-  ).map((g) => ({
+    "SELECT * FROM game_sessions WHERE guardian_id = ? AND local_date = ? ORDER BY last_activity_at_utc DESC LIMIT 10",
+    [guardian.id, localDate]
+  );
+  const games = gameRows.map((g) => ({
     id: g.id,
     guardianId: g.guardian_id,
     gameKind: g.game_kind,
     gameTitle: g.game_title,
     localDate: g.local_date,
     status: g.status,
-    activeSeconds: g.active_seconds,
+    activeSeconds: Number(g.active_seconds),
     startedAtUtc: g.started_at_utc,
     lastActivityAtUtc: g.last_activity_at_utc,
     endedAtUtc: g.ended_at_utc,
@@ -2215,7 +2184,7 @@ export function getGuardianTodayPayload(
     }),
   }));
 
-  const checkIns = plainRows<{
+  const checkInRows = await dbQueryAll<{
     id: string;
     guardian_id: string;
     local_date: string;
@@ -2223,15 +2192,13 @@ export function getGuardianTodayPayload(
     mood: string | null;
     symptom_code: string | null;
     note: string;
-    is_urgent: number;
+    is_urgent: number | boolean;
     created_at_utc: string;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM check_ins WHERE guardian_id = ? AND local_date = ? ORDER BY created_at_utc DESC LIMIT 10"
-      )
-      .all(guardian.id, localDate)
-  ).map((c) => ({
+    "SELECT * FROM check_ins WHERE guardian_id = ? AND local_date = ? ORDER BY created_at_utc DESC LIMIT 10",
+    [guardian.id, localDate]
+  );
+  const checkIns = checkInRows.map((c) => ({
     id: c.id,
     guardianId: c.guardian_id,
     localDate: c.local_date,
@@ -2243,7 +2210,7 @@ export function getGuardianTodayPayload(
     createdAtUtc: c.created_at_utc,
   }));
 
-  const nudges = plainRows<{
+  const nudgeRows = await dbQueryAll<{
     id: string;
     pool_id: string;
     guardian_id: string;
@@ -2258,16 +2225,14 @@ export function getGuardianTodayPayload(
     responded_at_utc: string | null;
     created_at_utc: string;
   }>(
-    db
-      .prepare(
-        `SELECT n.*, p.display_name AS sender_name, p.relationship_label AS sender_relationship
-         FROM caregiver_nudges n
-         JOIN profiles p ON p.id = n.sender_id
-         WHERE n.guardian_id = ?
-         ORDER BY n.created_at_utc DESC LIMIT 15`
-      )
-      .all(guardian.id)
-  ).map((n) => ({
+    `SELECT n.*, p.display_name AS sender_name, p.relationship_label AS sender_relationship
+     FROM caregiver_nudges n
+     JOIN profiles p ON p.id = n.sender_id
+     WHERE n.guardian_id = ?
+     ORDER BY n.created_at_utc DESC LIMIT 15`,
+    [guardian.id]
+  );
+  const nudges = nudgeRows.map((n) => ({
     id: n.id,
     poolId: n.pool_id,
     guardianId: n.guardian_id,
@@ -2283,19 +2248,17 @@ export function getGuardianTodayPayload(
     createdAtUtc: n.created_at_utc,
   }));
 
-  const emergencyContacts = plainRows<{
+  const emergencyContactRows = await dbQueryAll<{
     id: string;
     name: string;
     relationship: string;
     phone: string;
-    is_primary: number;
+    is_primary: number | boolean;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM emergency_contacts WHERE guardian_id = ? ORDER BY is_primary DESC, created_at_utc ASC"
-      )
-      .all(guardian.id)
-  ).map((e) => ({
+    "SELECT * FROM emergency_contacts WHERE guardian_id = ? ORDER BY is_primary DESC, created_at_utc ASC",
+    [guardian.id]
+  );
+  const emergencyContacts = emergencyContactRows.map((e) => ({
     id: e.id,
     name: e.name,
     relationship: e.relationship,
@@ -2303,58 +2266,53 @@ export function getGuardianTodayPayload(
     isPrimary: Boolean(e.is_primary),
   }));
 
-  const medSafetyRow = plainRow<{
+  const medSafetyRow = await dbQueryOne<{
     blood_group: string;
-    allergies: string;
-    conditions: string;
+    allergies: unknown;
+    conditions: unknown;
     home_address: string;
-  }>(
-    db
-      .prepare("SELECT * FROM medical_safety_profiles WHERE guardian_id = ?")
-      .get(guardian.id)
-  );
+  }>("SELECT * FROM medical_safety_profiles WHERE guardian_id = ?", [
+    guardian.id,
+  ]);
 
-  const sugarReadings = plainRows<{
+  const sugarRows = await dbQueryAll<{
     id: string;
     mmol: number;
     timing: "Fasting" | "After Meal" | "Bedtime";
     recorded_at_utc: string;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM sugar_readings WHERE guardian_id = ? ORDER BY recorded_at_utc DESC LIMIT 20"
-      )
-      .all(guardian.id)
-  ).map((s) => ({
+    "SELECT * FROM sugar_readings WHERE guardian_id = ? ORDER BY recorded_at_utc DESC LIMIT 20",
+    [guardian.id]
+  );
+  const sugarReadings = sugarRows.map((s) => ({
     id: s.id,
     mmol: Number(s.mmol),
     timing: s.timing,
     recordedAtUtc: s.recorded_at_utc,
   }));
 
-  const bazarItems = plainRows<{
+  const bazarRows = await dbQueryAll<{
     id: string;
     name: string;
     quantity_label: string;
     category: string;
-    guard_warning_json: string | null;
+    guard_warning_json: unknown;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM bazar_items WHERE guardian_id = ? ORDER BY created_at_utc DESC"
-      )
-      .all(guardian.id)
-  ).map((b) => ({
+    "SELECT * FROM bazar_items WHERE guardian_id = ? ORDER BY created_at_utc DESC",
+    [guardian.id]
+  );
+  const bazarItems = bazarRows.map((b) => ({
     id: b.id,
     name: b.name,
     quantityLabel: b.quantity_label,
     category: b.category,
-    guardWarning: b.guard_warning_json
-      ? (JSON.parse(b.guard_warning_json) as Record<string, unknown>)
-      : null,
+    guardWarning: parseJsonValue<Record<string, unknown> | null>(
+      b.guard_warning_json,
+      null
+    ),
   }));
 
-  const scheduledCalls = plainRows<{
+  const callRows = await dbQueryAll<{
     id: string;
     contact_name: string;
     relationship: string;
@@ -2362,12 +2320,10 @@ export function getGuardianTodayPayload(
     location_or_note: string;
     scheduled_at_utc: string;
   }>(
-    db
-      .prepare(
-        "SELECT * FROM scheduled_calls WHERE guardian_id = ? ORDER BY scheduled_at_utc ASC"
-      )
-      .all(guardian.id)
-  ).map((c) => ({
+    "SELECT * FROM scheduled_calls WHERE guardian_id = ? ORDER BY scheduled_at_utc ASC",
+    [guardian.id]
+  );
+  const scheduledCalls = callRows.map((c) => ({
     id: c.id,
     contactName: c.contact_name,
     relationship: c.relationship,
@@ -2376,14 +2332,30 @@ export function getGuardianTodayPayload(
     scheduledAtUtc: c.scheduled_at_utc,
   }));
 
-  const { pool, memberships } = getUserActivePool(guardian.id);
+  const [
+    { pool, memberships },
+    pendingInvitations,
+    grants,
+    activeSos,
+    recentSos,
+    latestHeartRate,
+    notifications,
+  ] = await Promise.all([
+    getUserActivePool(guardian.id),
+    listPoolInvitations(guardian.id),
+    listGrantsForUser(guardian),
+    getActiveSosForGuardian(guardian.id),
+    listRecentSosForGuardian(guardian.id),
+    getLatestHeartRateForGuardian(guardian.id),
+    listNotificationsForUser(guardian.id),
+  ]);
 
   return {
     profile: guardian,
     pool,
     memberships,
-    pendingInvitations: listPoolInvitations(guardian.id),
-    grants: listGrantsForUser(guardian),
+    pendingInvitations,
+    grants,
     localDate,
     schedules,
     doses,
@@ -2392,32 +2364,33 @@ export function getGuardianTodayPayload(
     games,
     checkIns,
     nudges,
-    activeSos: getActiveSosForGuardian(guardian.id),
-    recentSos: listRecentSosForGuardian(guardian.id),
-    latestHeartRate: getLatestHeartRateForGuardian(guardian.id),
+    activeSos,
+    recentSos,
+    latestHeartRate,
     emergencyContacts,
     medicalProfile: {
       bloodGroup: medSafetyRow?.blood_group ?? "",
-      allergies: medSafetyRow ? (JSON.parse(medSafetyRow.allergies) as string[]) : [],
-      conditions: medSafetyRow ? (JSON.parse(medSafetyRow.conditions) as string[]) : [],
+      allergies: parseJsonValue<string[]>(medSafetyRow?.allergies, []),
+      conditions: parseJsonValue<string[]>(medSafetyRow?.conditions, []),
       homeAddress: medSafetyRow?.home_address ?? "",
     },
     sugarReadings,
     bazarItems,
     scheduledCalls,
-    notifications: listNotificationsForUser(guardian.id),
+    notifications,
   };
 }
 
-export function getCaregiverOverviewPayload(
+export async function getCaregiverOverviewPayload(
   caregiver: AuthProfile,
   selectedGuardianId?: string | null
-): CaregiverOverviewPayload {
+): Promise<CaregiverOverviewPayload> {
   assertCaregiver(caregiver);
-  const db = getDb();
-  const { pool, memberships } = getUserActivePool(caregiver.id);
-  const allGrants = listGrantsForUser(caregiver);
-  const pendingGrants = allGrants.filter((g) => g.status === "pending_approval");
+  const { pool, memberships } = await getUserActivePool(caregiver.id);
+  const allGrants = await listGrantsForUser(caregiver);
+  const pendingGrants = allGrants.filter(
+    (g) => g.status === "pending_approval"
+  );
   const approvedGrants = allGrants.filter((g) => g.status === "approved");
 
   // Enforce per-Guardian isolation: if selectedGuardianId is provided but not approved, reject/omit
@@ -2434,9 +2407,10 @@ export function getCaregiverOverviewPayload(
 
   const now = new Date();
   const timeline: CaregiverTimelineEvent[] = [];
+  const parents: CaregiverParentSummary[] = [];
 
-  const parents: CaregiverParentSummary[] = approvedGrants.map((grant) => {
-    const gProfile = plainRow<{
+  for (const grant of approvedGrants) {
+    const gProfile = (await dbQueryOne<{
       id: string;
       display_name: string;
       full_name: string;
@@ -2444,7 +2418,7 @@ export function getCaregiverOverviewPayload(
       phone: string;
       timezone: string;
       avatar_color: string;
-    }>(db.prepare("SELECT * FROM profiles WHERE id = ?").get(grant.guardianId))!;
+    }>("SELECT * FROM profiles WHERE id = ?", [grant.guardianId]))!;
 
     const gTz = normalizeTimezone(gProfile.timezone);
     const localDate = getLocalDateInTimezone(now, gTz);
@@ -2453,24 +2427,23 @@ export function getCaregiverOverviewPayload(
 
     // Lazily ensure today's dose occurrences if medicines are shared
     const dosesToday = grant.shareMedicines
-      ? ensureDoseOccurrencesForDate(gProfile.id, gTz, localDate)
+      ? await ensureDoseOccurrencesForDate(gProfile.id, gTz, localDate)
       : null;
 
     const corrections = grant.shareMedicines
-      ? plainRows<{
-          id: string;
-          occurrence_id: string;
-          guardian_id: string;
-          previous_status: string;
-          new_status: string;
-          reason: string;
-          corrected_at_utc: string;
-        }>(
-          db
-            .prepare(
-              "SELECT * FROM dose_corrections WHERE guardian_id = ? ORDER BY corrected_at_utc DESC LIMIT 20"
-            )
-            .all(gProfile.id)
+      ? (
+          await dbQueryAll<{
+            id: string;
+            occurrence_id: string;
+            guardian_id: string;
+            previous_status: string;
+            new_status: string;
+            reason: string;
+            corrected_at_utc: string;
+          }>(
+            "SELECT * FROM dose_corrections WHERE guardian_id = ? ORDER BY corrected_at_utc DESC LIMIT 20",
+            [gProfile.id]
+          )
         ).map((c) => ({
           id: c.id,
           occurrenceId: c.occurrence_id,
@@ -2483,22 +2456,21 @@ export function getCaregiverOverviewPayload(
       : null;
 
     const mealsToday = grant.shareMeals
-      ? plainRows<{
-          id: string;
-          guardian_id: string;
-          local_date: string;
-          meal_slot: MealSlot;
-          adequacy: MealAdequacy;
-          food_note: string;
-          photo_url: string | null;
-          logged_at_utc: string;
-          updated_at_utc: string;
-        }>(
-          db
-            .prepare(
-              "SELECT * FROM meal_logs WHERE guardian_id = ? AND local_date = ? ORDER BY logged_at_utc DESC"
-            )
-            .all(gProfile.id, localDate)
+      ? (
+          await dbQueryAll<{
+            id: string;
+            guardian_id: string;
+            local_date: string;
+            meal_slot: MealSlot;
+            adequacy: MealAdequacy;
+            food_note: string;
+            photo_url: string | null;
+            logged_at_utc: string;
+            updated_at: string;
+          }>(
+            "SELECT * FROM meal_logs WHERE guardian_id = ? AND local_date = ? ORDER BY logged_at_utc DESC",
+            [gProfile.id, localDate]
+          )
         ).map((m) => ({
           id: m.id,
           guardianId: m.guardian_id,
@@ -2508,28 +2480,27 @@ export function getCaregiverOverviewPayload(
           foodNote: m.food_note,
           photoUrl: m.photo_url,
           loggedAtUtc: m.logged_at_utc,
-          updatedAtUtc: m.updated_at_utc,
+          updatedAtUtc: m.updated_at,
         }))
       : null;
 
     const gamesToday = grant.shareGames
-      ? plainRows<{
-          id: string;
-          guardian_id: string;
-          game_kind: string;
-          game_title: string;
-          local_date: string;
-          status: GameSession["status"];
-          active_seconds: number;
-          started_at_utc: string;
-          last_activity_at_utc: string;
-          ended_at_utc: string | null;
-        }>(
-          db
-            .prepare(
-              "SELECT * FROM game_sessions WHERE guardian_id = ? AND local_date = ? ORDER BY last_activity_at_utc DESC LIMIT 10"
-            )
-            .all(gProfile.id, localDate)
+      ? (
+          await dbQueryAll<{
+            id: string;
+            guardian_id: string;
+            game_kind: string;
+            game_title: string;
+            local_date: string;
+            status: GameSession["status"];
+            active_seconds: number;
+            started_at_utc: string;
+            last_activity_at_utc: string;
+            ended_at_utc: string | null;
+          }>(
+            "SELECT * FROM game_sessions WHERE guardian_id = ? AND local_date = ? ORDER BY last_activity_at_utc DESC LIMIT 10",
+            [gProfile.id, localDate]
+          )
         ).map((g) => ({
           id: g.id,
           guardianId: g.guardian_id,
@@ -2537,7 +2508,7 @@ export function getCaregiverOverviewPayload(
           gameTitle: g.game_title,
           localDate: g.local_date,
           status: g.status,
-          activeSeconds: g.active_seconds,
+          activeSeconds: Number(g.active_seconds),
           startedAtUtc: g.started_at_utc,
           lastActivityAtUtc: g.last_activity_at_utc,
           endedAtUtc: g.ended_at_utc,
@@ -2549,22 +2520,21 @@ export function getCaregiverOverviewPayload(
       : null;
 
     const checkInsToday = grant.shareCheckIns
-      ? plainRows<{
-          id: string;
-          guardian_id: string;
-          local_date: string;
-          kind: CheckInRecord["kind"];
-          mood: string | null;
-          symptom_code: string | null;
-          note: string;
-          is_urgent: number;
-          created_at_utc: string;
-        }>(
-          db
-            .prepare(
-              "SELECT * FROM check_ins WHERE guardian_id = ? AND local_date = ? ORDER BY created_at_utc DESC LIMIT 10"
-            )
-            .all(gProfile.id, localDate)
+      ? (
+          await dbQueryAll<{
+            id: string;
+            guardian_id: string;
+            local_date: string;
+            kind: CheckInRecord["kind"];
+            mood: string | null;
+            symptom_code: string | null;
+            note: string;
+            is_urgent: number | boolean;
+            created_at_utc: string;
+          }>(
+            "SELECT * FROM check_ins WHERE guardian_id = ? AND local_date = ? ORDER BY created_at_utc DESC LIMIT 10",
+            [gProfile.id, localDate]
+          )
         ).map((c) => ({
           id: c.id,
           guardianId: c.guardian_id,
@@ -2578,30 +2548,29 @@ export function getCaregiverOverviewPayload(
         }))
       : null;
 
-    const nudges = plainRows<{
-      id: string;
-      pool_id: string;
-      guardian_id: string;
-      sender_id: string;
-      sender_name: string;
-      sender_relationship: string;
-      preset_key: string;
-      message_en: string;
-      message_bn: string;
-      response_key: string | null;
-      response_note: string | null;
-      responded_at_utc: string | null;
-      created_at_utc: string;
-    }>(
-      db
-        .prepare(
-          `SELECT n.*, p.display_name AS sender_name, p.relationship_label AS sender_relationship
-           FROM caregiver_nudges n
-           JOIN profiles p ON p.id = n.sender_id
-           WHERE n.guardian_id = ?
-           ORDER BY n.created_at_utc DESC LIMIT 10`
-        )
-        .all(gProfile.id)
+    const nudges = (
+      await dbQueryAll<{
+        id: string;
+        pool_id: string;
+        guardian_id: string;
+        sender_id: string;
+        sender_name: string;
+        sender_relationship: string;
+        preset_key: string;
+        message_en: string;
+        message_bn: string;
+        response_key: string | null;
+        response_note: string | null;
+        responded_at_utc: string | null;
+        created_at_utc: string;
+      }>(
+        `SELECT n.*, p.display_name AS sender_name, p.relationship_label AS sender_relationship
+         FROM caregiver_nudges n
+         JOIN profiles p ON p.id = n.sender_id
+         WHERE n.guardian_id = ?
+         ORDER BY n.created_at_utc DESC LIMIT 10`,
+        [gProfile.id]
+      )
     ).map((n) => ({
       id: n.id,
       poolId: n.pool_id,
@@ -2619,31 +2588,28 @@ export function getCaregiverOverviewPayload(
     }));
 
     const medSafety = grant.shareEmergency
-      ? plainRow<{
+      ? await dbQueryOne<{
           blood_group: string;
-          allergies: string;
-          conditions: string;
+          allergies: unknown;
+          conditions: unknown;
           home_address: string;
-        }>(
-          db
-            .prepare("SELECT * FROM medical_safety_profiles WHERE guardian_id = ?")
-            .get(gProfile.id)
-        )
+        }>("SELECT * FROM medical_safety_profiles WHERE guardian_id = ?", [
+          gProfile.id,
+        ])
       : null;
 
     const emergencyContacts = grant.shareEmergency
-      ? plainRows<{
-          id: string;
-          name: string;
-          relationship: string;
-          phone: string;
-          is_primary: number;
-        }>(
-          db
-            .prepare(
-              "SELECT * FROM emergency_contacts WHERE guardian_id = ? ORDER BY is_primary DESC"
-            )
-            .all(gProfile.id)
+      ? (
+          await dbQueryAll<{
+            id: string;
+            name: string;
+            relationship: string;
+            phone: string;
+            is_primary: number | boolean;
+          }>(
+            "SELECT * FROM emergency_contacts WHERE guardian_id = ? ORDER BY is_primary DESC",
+            [gProfile.id]
+          )
         ).map((e) => ({
           id: e.id,
           name: e.name,
@@ -2655,39 +2621,56 @@ export function getCaregiverOverviewPayload(
 
     // 7-day honest summaries
     const doses7d = grant.shareMedicines
-      ? plainRows<{ local_date: string; status: DoseStatus; confirmed_at_utc: string | null; label_snapshot: string; dosage_snapshot: string }>(
-          db
-            .prepare(
-              "SELECT local_date, status, confirmed_at_utc, label_snapshot, dosage_snapshot FROM dose_occurrences WHERE guardian_id = ? AND local_date >= ?"
-            )
-            .all(gProfile.id, oldestDate)
+      ? await dbQueryAll<{
+          local_date: string;
+          status: DoseStatus;
+          confirmed_at_utc: string | null;
+          label_snapshot: string;
+          dosage_snapshot: string;
+        }>(
+          "SELECT local_date, status, confirmed_at_utc, label_snapshot, dosage_snapshot FROM dose_occurrences WHERE guardian_id = ? AND local_date >= ?",
+          [gProfile.id, oldestDate]
         )
       : [];
     const meals7d = grant.shareMeals
-      ? plainRows<{ id: string; local_date: string; meal_slot: MealSlot; adequacy: MealAdequacy; food_note: string; logged_at_utc: string }>(
-          db
-            .prepare(
-              "SELECT id, local_date, meal_slot, adequacy, food_note, logged_at_utc FROM meal_logs WHERE guardian_id = ? AND local_date >= ?"
-            )
-            .all(gProfile.id, oldestDate)
+      ? await dbQueryAll<{
+          id: string;
+          local_date: string;
+          meal_slot: MealSlot;
+          adequacy: MealAdequacy;
+          food_note: string;
+          logged_at_utc: string;
+        }>(
+          "SELECT id, local_date, meal_slot, adequacy, food_note, logged_at_utc FROM meal_logs WHERE guardian_id = ? AND local_date >= ?",
+          [gProfile.id, oldestDate]
         )
       : [];
     const games7d = grant.shareGames
-      ? plainRows<{ id: string; local_date: string; game_title: string; active_seconds: number; status: string; last_activity_at_utc: string }>(
-          db
-            .prepare(
-              "SELECT id, local_date, game_title, active_seconds, status, last_activity_at_utc FROM game_sessions WHERE guardian_id = ? AND local_date >= ?"
-            )
-            .all(gProfile.id, oldestDate)
+      ? await dbQueryAll<{
+          id: string;
+          local_date: string;
+          game_title: string;
+          active_seconds: number;
+          status: string;
+          last_activity_at_utc: string;
+        }>(
+          "SELECT id, local_date, game_title, active_seconds, status, last_activity_at_utc FROM game_sessions WHERE guardian_id = ? AND local_date >= ?",
+          [gProfile.id, oldestDate]
         )
       : [];
     const checkIns7d = grant.shareCheckIns
-      ? plainRows<{ id: string; local_date: string; kind: string; mood: string | null; symptom_code: string | null; note: string; is_urgent: number; created_at_utc: string }>(
-          db
-            .prepare(
-              "SELECT * FROM check_ins WHERE guardian_id = ? AND local_date >= ?"
-            )
-            .all(gProfile.id, oldestDate)
+      ? await dbQueryAll<{
+          id: string;
+          local_date: string;
+          kind: string;
+          mood: string | null;
+          symptom_code: string | null;
+          note: string;
+          is_urgent: number | boolean;
+          created_at_utc: string;
+        }>(
+          "SELECT * FROM check_ins WHERE guardian_id = ? AND local_date >= ?",
+          [gProfile.id, oldestDate]
         )
       : [];
 
@@ -2721,7 +2704,8 @@ export function getCaregiverOverviewPayload(
         checkInsCount: grant.shareCheckIns ? dayChecks.length : null,
         gameMinutes: grant.shareGames
           ? Math.round(
-              dayGames.reduce((acc, g) => acc + g.active_seconds, 0) / 60
+              dayGames.reduce((acc, g) => acc + Number(g.active_seconds), 0) /
+                60
             )
           : null,
       };
@@ -2768,8 +2752,8 @@ export function getCaregiverOverviewPayload(
         });
       }
       for (const g of games7d) {
-        if (g.active_seconds > 0 || g.status === "completed") {
-          const mins = Math.max(1, Math.round(g.active_seconds / 60));
+        if (Number(g.active_seconds) > 0 || g.status === "completed") {
+          const mins = Math.max(1, Math.round(Number(g.active_seconds) / 60));
           timeline.push({
             id: `tl-game-${g.id}`,
             guardianId: gProfile.id,
@@ -2814,8 +2798,14 @@ export function getCaregiverOverviewPayload(
       if (d.confirmedAtUtc) {
         activityCandidates.push({
           at: d.confirmedAtUtc,
-          en: d.status === "taken" ? `Confirmed ${d.labelSnapshot}` : `Skipped ${d.labelSnapshot}`,
-          bn: d.status === "taken" ? `${d.labelSnapshot} খেয়েছেন` : `${d.labelSnapshot} বাদ দিয়েছেন`,
+          en:
+            d.status === "taken"
+              ? `Confirmed ${d.labelSnapshot}`
+              : `Skipped ${d.labelSnapshot}`,
+          bn:
+            d.status === "taken"
+              ? `${d.labelSnapshot} খেয়েছেন`
+              : `${d.labelSnapshot} বাদ দিয়েছেন`,
         });
       }
     }
@@ -2830,20 +2820,25 @@ export function getCaregiverOverviewPayload(
       activityCandidates.push({
         at: c.createdAtUtc,
         en: c.kind === "symptom" ? "Reported symptom" : "Checked in: I'm okay",
-        bn: c.kind === "symptom" ? "অস্বস্তি জানিয়েছেন" : "ভালো আছেন জানিয়েছেন",
+        bn:
+          c.kind === "symptom" ? "অস্বস্তি জানিয়েছেন" : "ভালো আছেন জানিয়েছেন",
       });
     }
     for (const g of gamesToday ?? []) {
       activityCandidates.push({
         at: g.lastActivityAtUtc,
-        en: g.activelyPlaying ? `Playing ${g.gameTitle} now` : `Played ${g.gameTitle}`,
-        bn: g.activelyPlaying ? `এখন ${g.gameTitle} খেলছেন` : `${g.gameTitle} খেলেছেন`,
+        en: g.activelyPlaying
+          ? `Playing ${g.gameTitle} now`
+          : `Played ${g.gameTitle}`,
+        bn: g.activelyPlaying
+          ? `এখন ${g.gameTitle} খেলছেন`
+          : `${g.gameTitle} খেলেছেন`,
       });
     }
     activityCandidates.sort((a, b) => b.at.localeCompare(a.at));
     const latestAct = activityCandidates[0] ?? null;
 
-    return {
+    parents.push({
       guardian: {
         id: gProfile.id,
         displayName: gProfile.display_name,
@@ -2869,27 +2864,38 @@ export function getCaregiverOverviewPayload(
       medicalSafety: medSafety
         ? {
             bloodGroup: medSafety.blood_group,
-            allergies: JSON.parse(medSafety.allergies) as string[],
-            conditions: JSON.parse(medSafety.conditions) as string[],
+            allergies: parseJsonValue<string[]>(medSafety.allergies, []),
+            conditions: parseJsonValue<string[]>(medSafety.conditions, []),
             homeAddress: medSafety.home_address,
           }
         : null,
       emergencyContacts,
       sevenDaySummary,
-    };
-  });
+    });
+  }
 
   timeline.sort((a, b) => b.timestampUtc.localeCompare(a.timestampUtc));
 
   // Always return active SOS incidents for ALL emergency-approved parents regardless of selectedGuardianId
-  const activeSosIncidents = listActiveSosForCaregiver(caregiver.id);
-  const recentSosIncidents = listRecentSosForCaregiver(caregiver.id);
+  const [
+    activeSosIncidents,
+    recentSosIncidents,
+    pendingInvitations,
+    notifications,
+    preferences,
+  ] = await Promise.all([
+    listActiveSosForCaregiver(caregiver.id),
+    listRecentSosForCaregiver(caregiver.id),
+    listPoolInvitations(caregiver.id),
+    listNotificationsForUser(caregiver.id),
+    getNotificationPreferences(caregiver.id),
+  ]);
 
   return {
     profile: caregiver,
     pool,
     memberships,
-    pendingInvitations: listPoolInvitations(caregiver.id),
+    pendingInvitations,
     pendingGrants,
     availableParents: parents.map((p) => ({
       id: p.guardian.id,
@@ -2905,36 +2911,42 @@ export function getCaregiverOverviewPayload(
     activeSosIncidents,
     recentSosIncidents,
     timeline: timeline.slice(0, 80),
-    notifications: listNotificationsForUser(caregiver.id),
-    preferences: getNotificationPreferences(caregiver.id),
+    notifications,
+    preferences,
     serverTimestampUtc: now.toISOString(),
   };
 }
 
-export function saveEmergencyContactForGuardian(
+export async function saveEmergencyContactForGuardian(
   guardian: AuthProfile,
-  input: { name: string; relationship?: string; phone: string; isPrimary?: boolean }
+  input: {
+    name: string;
+    relationship?: string;
+    phone: string;
+    isPrimary?: boolean;
+  }
 ) {
   assertGuardian(guardian);
-  const db = getDb();
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
   if (input.isPrimary) {
-    db.prepare(
-      "UPDATE emergency_contacts SET is_primary = 0 WHERE guardian_id = ?"
-    ).run(guardian.id);
+    await dbExecute(
+      "UPDATE emergency_contacts SET is_primary = FALSE WHERE guardian_id = ?",
+      [guardian.id]
+    );
   }
-  db.prepare(
+  await dbExecute(
     `INSERT INTO emergency_contacts (id, guardian_id, name, relationship, phone, is_primary, created_at_utc)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    id,
-    guardian.id,
-    input.name.trim(),
-    (input.relationship ?? "").trim(),
-    input.phone.trim(),
-    input.isPrimary ? 1 : 0,
-    nowIso
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      guardian.id,
+      input.name.trim(),
+      (input.relationship ?? "").trim(),
+      input.phone.trim(),
+      Boolean(input.isPrimary),
+      nowIso,
+    ]
   );
   return {
     id,
@@ -2945,18 +2957,18 @@ export function saveEmergencyContactForGuardian(
   };
 }
 
-export function deleteEmergencyContactForGuardian(
+export async function deleteEmergencyContactForGuardian(
   guardian: AuthProfile,
   contactId: string
-) {
+): Promise<void> {
   assertGuardian(guardian);
-  const db = getDb();
-  db.prepare(
-    "DELETE FROM emergency_contacts WHERE id = ? AND guardian_id = ?"
-  ).run(contactId, guardian.id);
+  await dbExecute(
+    "DELETE FROM emergency_contacts WHERE id = ? AND guardian_id = ?",
+    [contactId, guardian.id]
+  );
 }
 
-export function updateMedicalSafetyProfile(
+export async function updateMedicalSafetyProfile(
   guardian: AuthProfile,
   patch: {
     bloodGroup?: string;
@@ -2966,36 +2978,31 @@ export function updateMedicalSafetyProfile(
   }
 ) {
   assertGuardian(guardian);
-  const db = getDb();
-  const existing = plainRow<{
+  const existing = await dbQueryOne<{
     blood_group: string;
-    allergies: string;
-    conditions: string;
+    allergies: unknown;
+    conditions: unknown;
     home_address: string;
-  }>(
-    db
-      .prepare("SELECT * FROM medical_safety_profiles WHERE guardian_id = ?")
-      .get(guardian.id)
-  );
+  }>("SELECT * FROM medical_safety_profiles WHERE guardian_id = ?", [
+    guardian.id,
+  ]);
   const nowIso = new Date().toISOString();
   const nextBg =
     patch.bloodGroup !== undefined
       ? patch.bloodGroup.trim()
       : existing?.blood_group ?? "";
-  const nextAllergies =
-    patch.allergies !== undefined
-      ? JSON.stringify(patch.allergies)
-      : existing?.allergies ?? "[]";
-  const nextConds =
-    patch.conditions !== undefined
-      ? JSON.stringify(patch.conditions)
-      : existing?.conditions ?? "[]";
+  const existingAllergies = parseJsonValue<string[]>(existing?.allergies, []);
+  const existingConds = parseJsonValue<string[]>(existing?.conditions, []);
+  const nextAllergiesArr =
+    patch.allergies !== undefined ? patch.allergies : existingAllergies;
+  const nextCondsArr =
+    patch.conditions !== undefined ? patch.conditions : existingConds;
   const nextAddr =
     patch.homeAddress !== undefined
       ? patch.homeAddress.trim()
       : existing?.home_address ?? "";
 
-  db.prepare(
+  await dbExecute(
     `INSERT INTO medical_safety_profiles (guardian_id, blood_group, allergies, conditions, home_address, updated_at_utc)
      VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (guardian_id) DO UPDATE SET
@@ -3003,23 +3010,38 @@ export function updateMedicalSafetyProfile(
        allergies = excluded.allergies,
        conditions = excluded.conditions,
        home_address = excluded.home_address,
-       updated_at_utc = excluded.updated_at_utc`
-  ).run(guardian.id, nextBg, nextAllergies, nextConds, nextAddr, nowIso);
+       updated_at_utc = excluded.updated_at_utc`,
+    [
+      guardian.id,
+      nextBg,
+      JSON.stringify(nextAllergiesArr),
+      JSON.stringify(nextCondsArr),
+      nextAddr,
+      nowIso,
+    ]
+  );
 
-  const caregivers = getApprovedCaregiversForGuardian(guardian.id, "emergency");
-  publishRealtimeEvent([...caregivers, guardian.id], "medical_profile_updated", {
-    guardianId: guardian.id,
-  });
+  const caregivers = await getApprovedCaregiversForGuardian(
+    guardian.id,
+    "emergency"
+  );
+  await publishRealtimeEvent(
+    [...caregivers, guardian.id],
+    "medical_profile_updated",
+    {
+      guardianId: guardian.id,
+    }
+  );
 
   return {
     bloodGroup: nextBg,
-    allergies: JSON.parse(nextAllergies) as string[],
-    conditions: JSON.parse(nextConds) as string[],
+    allergies: nextAllergiesArr,
+    conditions: nextCondsArr,
     homeAddress: nextAddr,
   };
 }
 
-export function importLegacyGuardianRecords(
+export async function importLegacyGuardianRecords(
   guardian: AuthProfile,
   payload: {
     medications?: {
@@ -3029,36 +3051,43 @@ export function importLegacyGuardianRecords(
       instructions?: string;
       reminderTime: string;
     }[];
-    emergencyContact?: { name: string; relationship?: string; phone: string } | null;
+    emergencyContact?: {
+      name: string;
+      relationship?: string;
+      phone: string;
+    } | null;
     homeAddress?: string;
     bloodGroup?: string;
   }
 ) {
   assertGuardian(guardian);
   let importedMeds = 0;
-  const existingSchedules = listMedicationSchedules(guardian.id);
+  const existingSchedules = await listMedicationSchedules(guardian.id);
   const existingNames = new Set(
     existingSchedules.map((m) => m.label.toLowerCase())
   );
 
   for (const med of payload.medications ?? []) {
-    if (!med.label.trim() || existingNames.has(med.label.trim().toLowerCase())) {
+    if (
+      !med.label.trim() ||
+      existingNames.has(med.label.trim().toLowerCase())
+    ) {
       continue;
     }
-    createMedicationSchedule(guardian, med);
+    await createMedicationSchedule(guardian, med);
     existingNames.add(med.label.trim().toLowerCase());
     importedMeds++;
   }
 
   if (payload.emergencyContact?.name && payload.emergencyContact?.phone) {
-    saveEmergencyContactForGuardian(guardian, {
+    await saveEmergencyContactForGuardian(guardian, {
       ...payload.emergencyContact,
       isPrimary: true,
     });
   }
 
   if (payload.homeAddress || payload.bloodGroup) {
-    updateMedicalSafetyProfile(guardian, {
+    await updateMedicalSafetyProfile(guardian, {
       homeAddress: payload.homeAddress,
       bloodGroup: payload.bloodGroup,
     });

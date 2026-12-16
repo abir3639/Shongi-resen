@@ -20,16 +20,17 @@ const SignupSchema = z.object({
 export async function POST(request: Request) {
   try {
     const body = SignupSchema.parse(await request.json());
-    const result = createAccountLocal(body);
-    await setSessionCookie(result.rawSessionToken, result.sessionExpiresAt);
+    const result = await createAccountLocal(body);
+    if (!result.managedBySupabase) {
+      await setSessionCookie(result.rawSessionToken, result.sessionExpiresAt);
+    }
 
     return jsonOk(
       {
         profile: result.profile,
-        verificationRequired: true,
-        // Returned only in non-production / local mode so developers & automated tests can verify email without an external SMTP server
-        ...(process.env.NODE_ENV !== "production" ||
-        process.env.SHONGI_BACKEND_MODE !== "supabase"
+        verificationRequired: !result.profile.emailVerified,
+        // Returned only in non-Supabase local mode so developers & automated tests can verify email without an external SMTP server
+        ...(result.verificationCode && !result.managedBySupabase
           ? { localVerificationCode: result.verificationCode }
           : {}),
       },

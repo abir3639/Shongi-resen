@@ -23,7 +23,7 @@ export async function PATCH(
     const user = await requireServerSession();
     const { id } = await context.params;
     const body = PatchMedSchema.parse(await request.json());
-    const schedule = updateMedicationSchedule(user, id, body);
+    const schedule = await updateMedicationSchedule(user, id, body);
     return jsonOk({ schedule });
   } catch (err) {
     return jsonError(err);
@@ -37,7 +37,7 @@ export async function DELETE(
   try {
     const user = await requireServerSession();
     const { id } = await context.params;
-    archiveMedicationSchedule(user, id);
+    await archiveMedicationSchedule(user, id);
     return jsonOk({ archived: true });
   } catch (err) {
     return jsonError(err);

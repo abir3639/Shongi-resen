@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireServerSession();
     const body = DeclineSchema.parse(await request.json());
-    declineInvitation(user, body);
+    await declineInvitation(user, body);
     return jsonOk({ declined: true });
   } catch (err) {
     return jsonError(err);

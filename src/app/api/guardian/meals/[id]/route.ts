@@ -17,7 +17,7 @@ export async function PATCH(
     const user = await requireServerSession();
     const { id } = await context.params;
     const body = MealPatchSchema.parse(await request.json());
-    const meal = updateMealEntry(user, id, body);
+    const meal = await updateMealEntry(user, id, body);
     return jsonOk({ meal });
   } catch (err) {
     return jsonError(err);
@@ -31,7 +31,7 @@ export async function DELETE(
   try {
     const user = await requireServerSession();
     const { id } = await context.params;
-    deleteMealEntry(user, id);
+    await deleteMealEntry(user, id);
     return jsonOk({ deleted: true });
   } catch (err) {
     return jsonError(err);

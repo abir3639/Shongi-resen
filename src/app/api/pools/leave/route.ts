@@ -5,7 +5,7 @@ import { jsonError, jsonOk } from "@/lib/server/http";
 export async function POST() {
   try {
     const user = await requireServerSession();
-    leaveFamilyPool(user);
+    await leaveFamilyPool(user);
     return jsonOk({ left: true });
   } catch (err) {
     return jsonError(err);

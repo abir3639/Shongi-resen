@@ -18,7 +18,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireServerSession();
     const body = CallSchema.parse(await request.json());
-    const call = addScheduledCallForGuardian(user, body);
+    const call = await addScheduledCallForGuardian(user, body);
     return jsonOk({ call }, 201);
   } catch (err) {
     return jsonError(err);
@@ -31,7 +31,7 @@ export async function DELETE(request: Request) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
     if (!id) return jsonOk({ error: "Call id required" }, 400);
-    deleteScheduledCallForGuardian(user, id);
+    await deleteScheduledCallForGuardian(user, id);
     return jsonOk({ deleted: true });
   } catch (err) {
     return jsonError(err);

@@ -1,9 +1,11 @@
 import { jsonError, jsonOk } from "@/lib/server/http";
 import { runOverdueDoseCheck } from "@/lib/server/sos-service";
 
-export async function POST(request: Request) {
+async function handleCron(request: Request) {
   try {
-    const secret = process.env.SHONGI_CRON_SECRET?.trim();
+    const secret =
+      process.env.CRON_SECRET?.trim() ||
+      process.env.SHONGI_CRON_SECRET?.trim();
     if (secret) {
       const authHeader = request.headers.get("authorization") ?? "";
       if (authHeader !== `Bearer ${secret}`) {
@@ -15,4 +17,12 @@ export async function POST(request: Request) {
   } catch (err) {
     return jsonError(err);
   }
+}
+
+export async function GET(request: Request) {
+  return handleCron(request);
+}
+
+export async function POST(request: Request) {
+  return handleCron(request);
 }

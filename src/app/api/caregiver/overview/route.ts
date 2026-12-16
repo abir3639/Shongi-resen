@@ -7,7 +7,7 @@ export async function GET(request: Request) {
     const user = await requireServerSession();
     const { searchParams } = new URL(request.url);
     const parentId = searchParams.get("parent") || undefined;
-    const payload = getCaregiverOverviewPayload(user, parentId);
+    const payload = await getCaregiverOverviewPayload(user, parentId);
     return jsonOk(payload);
   } catch (err) {
     return jsonError(err);

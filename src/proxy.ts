@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import {
+  getSupabaseAnonKey,
+  getSupabaseUrl,
+  isSupabaseAuthConfigured,
+} from "@/lib/supabase/env";
 
 const PRIVATE_PATHS = [
   "/api/",
@@ -22,14 +27,10 @@ export async function proxy(request: NextRequest) {
     request: { headers: request.headers },
   });
 
-  if (
-    process.env.SHONGI_BACKEND_MODE === "supabase" &&
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  ) {
+  if (isSupabaseAuthConfigured()) {
     const supabase = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      getSupabaseUrl(),
+      getSupabaseAnonKey(),
       {
         cookies: {
           getAll() {

@@ -127,7 +127,7 @@ export async function POST(request: Request) {
   const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.6-flash";
+  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 
   if (!apiKey) {
     return NextResponse.json({
@@ -195,11 +195,9 @@ export async function POST(request: Request) {
   const candidateModels = Array.from(
     new Set([
       ...(model.toLowerCase().includes("-tts") ? [] : [model]),
-      "gemini-3.6-flash",
-      "gemini-3.7-flash",
-      "gemini-3.8-flash",
-      "gemini-2.5-flash",
-      "gemini-2.5-flash-lite",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite",
+      "gemini-4-hydrogen",
     ])
   );
 

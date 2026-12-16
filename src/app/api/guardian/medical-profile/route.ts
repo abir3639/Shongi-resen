@@ -14,7 +14,7 @@ export async function PATCH(request: Request) {
   try {
     const user = await requireServerSession();
     const body = MedSafetySchema.parse(await request.json());
-    const medicalProfile = updateMedicalSafetyProfile(user, body);
+    const medicalProfile = await updateMedicalSafetyProfile(user, body);
     return jsonOk({ medicalProfile });
   } catch (err) {
     return jsonError(err);

@@ -17,9 +17,9 @@ export async function GET() {
   try {
     const user = await requireServerSession();
     if (user.role === "guardian") {
-      return jsonOk({ activeIncident: getActiveSosForGuardian(user.id) });
+      return jsonOk({ activeIncident: await getActiveSosForGuardian(user.id) });
     }
-    return jsonOk({ activeIncidents: listActiveSosForCaregiver(user.id) });
+    return jsonOk({ activeIncidents: await listActiveSosForCaregiver(user.id) });
   } catch (err) {
     return jsonError(err);
   }
@@ -47,7 +47,7 @@ export async function PUT(request: Request) {
   try {
     const user = await requireServerSession();
     const body = HeartRateStandaloneSchema.parse(await request.json());
-    const sample = recordHeartRateSample(user, body);
+    const sample = await recordHeartRateSample(user, body);
     return jsonOk({ sample }, 201);
   } catch (err) {
     return jsonError(err);

@@ -184,7 +184,7 @@ function initSchema(db: DatabaseSync) {
       food_note TEXT NOT NULL DEFAULT '',
       photo_url TEXT,
       logged_at_utc TEXT NOT NULL,
-      updated_at_utc TEXT NOT NULL
+      updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_meals_guardian_date ON meal_logs(guardian_id, local_date, logged_at_utc);
 
@@ -389,6 +389,16 @@ function initSchema(db: DatabaseSync) {
     );
     CREATE INDEX IF NOT EXISTS idx_realtime_user_seq ON realtime_events(target_user_id, seq);
   `);
+
+  // Migrate legacy local SQLite DBs where meal_logs had updated_at_utc instead of updated_at
+  const mealCols = db
+    .prepare("PRAGMA table_info(meal_logs)")
+    .all() as Array<{ name: string }>;
+  const hasUpdatedAt = mealCols.some((c) => c.name === "updated_at");
+  const hasUpdatedAtUtc = mealCols.some((c) => c.name === "updated_at_utc");
+  if (!hasUpdatedAt && hasUpdatedAtUtc) {
+    db.exec("ALTER TABLE meal_logs RENAME COLUMN updated_at_utc TO updated_at;");
+  }
 }
 
 export function getDb(): DatabaseSync {

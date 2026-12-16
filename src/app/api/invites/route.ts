@@ -19,7 +19,7 @@ const CreateInviteSchema = z.object({
 export async function GET() {
   try {
     const user = await requireServerSession();
-    return jsonOk({ invitations: listPoolInvitations(user.id) });
+    return jsonOk({ invitations: await listPoolInvitations(user.id) });
   } catch (err) {
     return jsonError(err);
   }
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
   try {
     const user = await requireServerSession();
     const body = CreateInviteSchema.parse(await request.json());
-    const { invitation, rawToken, rawCode } = createPoolInvitation(user, body);
+    const { invitation, rawToken, rawCode } = await createPoolInvitation(user, body);
 
     const reqUrl = new URL(request.url);
     const origin =

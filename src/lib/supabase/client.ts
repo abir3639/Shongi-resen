@@ -1,15 +1,24 @@
 import { createBrowserClient } from "@supabase/ssr";
 
-export function isSupabaseClientConfigured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+function getPublicUrl(): string {
+  return process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
+}
+
+function getPublicKey(): string {
+  return (
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+    ""
   );
 }
 
+export function isSupabaseClientConfigured(): boolean {
+  return Boolean(getPublicUrl() && getPublicKey());
+}
+
 export function createSupabaseBrowserClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = getPublicUrl();
+  const anonKey = getPublicKey();
   if (!url || !anonKey) {
     throw new Error("Supabase browser credentials are not configured.");
   }

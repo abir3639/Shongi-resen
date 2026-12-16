@@ -9,7 +9,7 @@ export async function POST(
   try {
     const user = await requireServerSession();
     const { id } = await context.params;
-    markNotificationRead(user.id, id);
+    await markNotificationRead(user.id, id);
     return jsonOk({ read: true });
   } catch (err) {
     return jsonError(err);

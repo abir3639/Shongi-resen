@@ -19,7 +19,7 @@ export async function POST(
     const user = await requireServerSession();
     const { id } = await context.params;
     const body = LocationSchema.parse(await request.json());
-    const sample = appendSosLocationSample(user, id, body);
+    const sample = await appendSosLocationSample(user, id, body);
     return jsonOk({ sample }, 201);
   } catch (err) {
     return jsonError(err);

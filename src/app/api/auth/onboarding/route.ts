@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     const user = await requireServerSession();
     const body = OnboardingSchema.parse(await request.json());
 
-    const profile = updateProfileLocal(user.id, {
+    const profile = await updateProfileLocal(user.id, {
       displayName: body.displayName,
       fullName: body.fullName || body.displayName,
       relationshipLabel: body.relationshipLabel ?? "",
@@ -31,7 +31,7 @@ export async function POST(request: Request) {
 
     let pool = null;
     if (body.poolAction === "create") {
-      pool = createFamilyPool(
+      pool = await createFamilyPool(
         profile,
         body.poolName || `${profile.displayName}'s Family Pool`
       );
