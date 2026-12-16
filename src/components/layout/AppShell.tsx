@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Activity,
   ArrowLeft,
   CalendarDays,
   ChevronDown,
@@ -22,7 +23,6 @@ import {
   ShoppingBasket,
   Type,
   Users,
-  Utensils,
   WifiOff,
   X,
 } from "lucide-react";
@@ -41,7 +41,7 @@ interface AppShellProps {
   fixedViewport?: boolean;
 }
 
-const MORE_PATHS = ["/health", "/nutrition", "/bazar", "/scan", "/profile"];
+const MORE_PATHS = ["/connect", "/nutrition", "/bazar", "/scan", "/profile"];
 
 export function AppShell({
   children,
@@ -171,15 +171,17 @@ export function AppShell({
       exact: false,
     },
     { href: "/services", label: dict.nav.talk, icon: MessageCircle, exact: false },
-    { href: "/connect", label: dict.nav.family, icon: Users, exact: false },
+    { href: "/health", label: dict.nav.health, icon: Activity, exact: false },
   ];
 
   const moreNavTiles = [
     {
-      href: "/health",
-      label: isBn ? "খাবার ও সুগার" : "Meals & Sugar",
-      desc: isBn ? "খাবারের লগ ও স্বাস্থ্য তথ্য" : "Meal check-ins & blood sugar",
-      icon: Utensils,
+      href: "/connect",
+      label: dict.nav.family,
+      desc: isBn
+        ? "পরিবারের সদস্য ও যোগাযোগ"
+        : "Family members & connections",
+      icon: Users,
     },
     {
       href: "/bazar",

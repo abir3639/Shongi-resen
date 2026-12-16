@@ -343,7 +343,13 @@ export function NutritionHub({
          ================================================================= */}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[clamp(1.6rem,6.5vw,2.25rem)] font-extrabold tracking-tight text-ink leading-tight">
-          {isBn ? "খাবার" : "Food"}
+          {showSugarAndHotlines
+            ? isBn
+              ? "স্বাস্থ্য"
+              : "Health"
+            : isBn
+              ? "খাবার"
+              : "Food"}
         </h1>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -361,7 +367,15 @@ export function NutritionHub({
          ================================================================= */}
       <div
         role="tablist"
-        aria-label={isBn ? "খাবারের বিভাগ" : "Food sections"}
+        aria-label={
+          showSugarAndHotlines
+            ? isBn
+              ? "স্বাস্থ্য বিভাগ"
+              : "Health sections"
+            : isBn
+              ? "খাবারের বিভাগ"
+              : "Food sections"
+        }
         className={`shongi-card rounded-[1.5rem] sm:rounded-[1.6rem] p-2 grid gap-1.5 ${
           showSugarAndHotlines
             ? "grid-cols-2 min-[520px]:grid-cols-4"
