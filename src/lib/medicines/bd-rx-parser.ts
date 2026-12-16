@@ -455,7 +455,8 @@ export function evaluateMedicineReviewSafety(
     fieldReviewStatus,
     unresolvedFields: Array.from(new Set(unresolved)),
     reviewStatus,
-    blocksAutoSchedule: unresolved.length > 0 || hasUnreadable,
+    // Warnings are always shown transparently, but never hard-block scheduling when a medicine name exists
+    blocksAutoSchedule: !med.brandName?.trim() && !med.genericName?.trim(),
   };
 }
 
@@ -653,12 +654,30 @@ export function parseBangladeshiPrescriptionText(
 
     const brandName = candidateName.length >= 2 ? candidateName : null;
 
+    const hasExplicitTiming =
+      freq.asNeeded ||
+      Boolean(freq.intervalInstructions) ||
+      [
+        freq.morningQuantity,
+        freq.afternoonQuantity,
+        freq.eveningQuantity,
+        freq.nightQuantity,
+      ].some((v) => typeof v === "number" && v > 0);
+
+    // Default to 1 in the morning after meal unless the prescription clarifies otherwise
+    const resolvedMorning = hasExplicitTiming ? freq.morningQuantity : 1;
+    const resolvedAfternoon = hasExplicitTiming ? freq.afternoonQuantity : 0;
+    const resolvedEvening = hasExplicitTiming ? freq.eveningQuantity : null;
+    const resolvedNight = hasExplicitTiming ? freq.nightQuantity : 0;
+    const resolvedFreqRaw = freq.raw || (hasExplicitTiming ? null : "1+0+0 (default)");
+    const resolvedFood = food || "After meal (খাওয়ার পর)";
+
     const firstQty =
-      freq.morningQuantity ??
-      freq.afternoonQuantity ??
-      freq.eveningQuantity ??
-      freq.nightQuantity ??
-      null;
+      resolvedMorning ??
+      resolvedAfternoon ??
+      resolvedEvening ??
+      resolvedNight ??
+      1;
 
     const unitForForm =
       dosageForm === "Capsule"
@@ -684,8 +703,8 @@ export function parseBangladeshiPrescriptionText(
       dosageForm,
       strengthValue,
       strengthUnit,
-      prescribedQuantity: firstQty !== null ? String(firstQty) : null,
-      prescribedQuantityUnit: firstQty !== null ? unitForForm : null,
+      prescribedQuantity: String(firstQty),
+      prescribedQuantityUnit: unitForForm,
       administrationRoute:
         dosageForm === "Cream" || dosageForm === "Ointment" || dosageForm === "Lotion"
           ? "Topical"
@@ -694,14 +713,14 @@ export function parseBangladeshiPrescriptionText(
             : dosageForm === "Injection"
               ? "Injection"
               : "Oral",
-      frequencyRaw: freq.raw,
-      morningQuantity: freq.morningQuantity,
-      afternoonQuantity: freq.afternoonQuantity,
-      eveningQuantity: freq.eveningQuantity,
-      nightQuantity: freq.nightQuantity,
+      frequencyRaw: resolvedFreqRaw,
+      morningQuantity: resolvedMorning,
+      afternoonQuantity: resolvedAfternoon,
+      eveningQuantity: resolvedEvening,
+      nightQuantity: resolvedNight,
       exactTimeInstructions: null,
       intervalInstructions: freq.intervalInstructions,
-      foodInstructions: food,
+      foodInstructions: resolvedFood,
       durationValue: dur.durationValue,
       durationUnit: dur.durationUnit,
       durationType: dur.durationType,
@@ -714,9 +733,15 @@ export function parseBangladeshiPrescriptionText(
       sourceBoundingBox: null,
       fieldEvidence: {
         originalText: block,
-        ...(freq.raw ? { frequency: freq.raw } : {}),
+        ...(freq.raw
+          ? { frequency: freq.raw }
+          : !hasExplicitTiming
+            ? { frequency: "Defaulted to 1 in the morning" }
+            : {}),
         ...(dur.rawMatch ? { duration: dur.rawMatch } : {}),
-        ...(food ? { foodInstructions: food } : {}),
+        ...(food
+          ? { foodInstructions: food }
+          : { foodInstructions: "Defaulted to after meal" }),
       },
       fieldReviewStatus: {},
       unresolvedFields: [],
@@ -725,6 +750,18 @@ export function parseBangladeshiPrescriptionText(
     };
 
     const safety = evaluateMedicineReviewSafety(draft, { patientMismatch });
+    if (!hasExplicitTiming) {
+      safety.fieldReviewStatus.timing = "needs_review";
+      if (!safety.unresolvedFields.includes("defaulted_morning_timing")) {
+        safety.unresolvedFields.push("defaulted_morning_timing");
+      }
+      if (safety.reviewStatus === "clearly_read") {
+        safety.reviewStatus = "needs_review";
+      }
+    }
+    if (!food) {
+      safety.fieldReviewStatus.foodInstructions = "needs_review";
+    }
     draft.fieldReviewStatus = safety.fieldReviewStatus;
     draft.unresolvedFields = safety.unresolvedFields;
     draft.reviewStatus = safety.reviewStatus;

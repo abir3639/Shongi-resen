@@ -30,6 +30,7 @@ import {
   redeemInvitation,
 } from "@/lib/server/care-service";
 import { setTestPgExecutor } from "@/lib/server/db";
+import { lookupMedicineFromMedex } from "@/lib/server/medex-lookup";
 import {
   comparePrescriptionWithPrevious,
   confirmPrescriptionSelection,
@@ -277,7 +278,7 @@ describe("1. Bangladeshi Prescription Parser & Accuracy Evaluation", () => {
       "Napa Extra PRN"
     );
 
-    // Case C: Safety gate — missing duration, ambiguous abbreviation, patient mismatch
+    // Case C: Informational review notices (flags issues clearly without blocking scheduling) + morning after-meal defaults
     const missingDur = evaluateMedicineReviewSafety({
       originalText: "Tab. Azithrocin 500mg — 1+0+0",
       brandName: "Azithrocin",
@@ -287,8 +288,24 @@ describe("1. Bangladeshi Prescription Parser & Accuracy Evaluation", () => {
       durationType: "unknown",
     });
     check(missingDur.reviewStatus === "needs_review", "Missing duration flagged");
-    check(missingDur.blocksAutoSchedule === true, "Missing duration blocks auto-schedule");
+    check(missingDur.blocksAutoSchedule === false, "Missing duration warns without blocking");
     check(missingDur.unresolvedFields.includes("duration"), "Unresolved duration field");
+
+    const bareRx = parseBangladeshiPrescriptionText(
+      "Rx\n1. Tab. Napa",
+      "Amina Begum"
+    );
+    check(bareRx.medicines.length === 1, "Bare medicine line parsed");
+    check(bareRx.medicines[0].morningQuantity === 1, "Defaults to 1 in the morning");
+    check(
+      /After meal/i.test(bareRx.medicines[0].foodInstructions ?? ""),
+      "Defaults to after meal when Rx omits food instruction"
+    );
+    check(
+      bareRx.medicines[0].unresolvedFields.includes("strength") &&
+        bareRx.medicines[0].unresolvedFields.includes("duration"),
+      "Still shows strength & duration warning notices transparently"
+    );
 
     const ambiguousAbbr = evaluateMedicineReviewSafety({
       originalText: "Cap. Cef-3 200mg BD for 7 days",
@@ -558,22 +575,41 @@ describe("3. Real Postgres E2E Service: Review Gate, Inventory, Bazar Refills, C
     );
     expect(ownPage.buffer.length).toBeGreaterThan(10);
 
-    // Safety gate: attempting to confirm Napa (which has missing duration -> needs_review) MUST fail!
+    // Non-blocking review behavior: Napa has missing duration (needs_review), and patient mismatch also warns without restricting confirmation!
     const sergelMed = rx1.medicines.find((m) => /Sergel/i.test(m.brandName ?? ""))!;
     const napaMed = rx1.medicines.find((m) => /Napa/i.test(m.brandName ?? ""))!;
     expect(napaMed.reviewStatus).toBe("needs_review");
+    expect(napaMed.unresolvedFields).toContain("duration");
 
-    await expect(
-      confirmPrescriptionSelection(ma, rx1.id, {
-        confirmItems: [
-          {
-            medicineId: napaMed.id,
-            startDate: "2026-12-16",
-            reminderTimes: ["08:00", "21:00"],
-          },
-        ],
-      })
-    ).rejects.toThrow();
+    // Verify bare medicine with missing strength, missing duration, missing timing, AND patient mismatch STILL confirms cleanly with 08:00 morning after-meal defaults!
+    const bareDraftRes = await scanAndCreatePrescriptionDraft(ma, {
+      patientId: ma.id,
+      manualRawText: "Patient: Different Name\nRx\n1. Tab. Calcium",
+      sharedWithFamily: false,
+      consentToAiProcessing: false,
+    });
+    expect(bareDraftRes.prescription.patientMismatchWarning).toBe(true);
+    const bareMed = bareDraftRes.prescription.medicines[0];
+    expect(bareMed.morningQuantity).toBe(1);
+    expect(bareMed.foodInstructions).toMatch(/After meal/i);
+    const bareConfirmed = await confirmPrescriptionSelection(ma, bareDraftRes.prescription.id, {
+      confirmItems: [
+        {
+          medicineId: bareMed.id,
+          startDate: "2026-12-16",
+          reminderTimes: [], // empty -> server defaults cleanly to 08:00 morning!
+        },
+      ],
+    });
+    expect(bareConfirmed.createdScheduleIds.length).toBe(1);
+
+    // Verify MedEx Bangladesh lookup returns live or fallback structured medicine data
+    const medexRes = await lookupMedicineFromMedex("Sergel", { fetchDetail: true });
+    expect(["medex_live", "curated_fallback"]).toContain(medexRes.source);
+    if (medexRes.source === "medex_live") {
+      expect(medexRes.results.length).toBeGreaterThan(0);
+      expect(medexRes.detail?.genericName).toMatch(/Esomeprazole/i);
+    }
 
     // Guardian edits Napa to add explicit 5-day duration & shares Rx with family
     const updatedRx1 = await updatePrescriptionDraft(ma, rx1.id, {

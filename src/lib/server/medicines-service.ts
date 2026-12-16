@@ -170,6 +170,7 @@ export async function resolveAuthorizedMedicinePatient(
 ): Promise<{
   patientId: string;
   patientName: string;
+  patientFullName: string;
   patientTimezone: string;
   viewerRole: "guardian" | "caregiver";
   isSelf: boolean;
@@ -184,6 +185,7 @@ export async function resolveAuthorizedMedicinePatient(
     return {
       patientId: viewer.id,
       patientName: viewer.displayName,
+      patientFullName: viewer.fullName || viewer.displayName,
       patientTimezone: normalizeTimezone(viewer.timezone),
       viewerRole: "guardian",
       isSelf: true,
@@ -195,9 +197,10 @@ export async function resolveAuthorizedMedicinePatient(
     const firstGrant = await dbQueryOne<{
       guardian_id: string;
       display_name: string;
+      full_name: string;
       timezone: string;
     }>(
-      `SELECT g.guardian_id, p.display_name, p.timezone
+      `SELECT g.guardian_id, p.display_name, p.full_name, p.timezone
        FROM guardian_sharing_grants g
        JOIN profiles p ON p.id = g.guardian_id
        WHERE g.caregiver_id = ? AND g.status = 'approved' AND g.share_medicines = TRUE
@@ -214,6 +217,7 @@ export async function resolveAuthorizedMedicinePatient(
     return {
       patientId: firstGrant.guardian_id,
       patientName: firstGrant.display_name,
+      patientFullName: firstGrant.full_name || firstGrant.display_name,
       patientTimezone: normalizeTimezone(firstGrant.timezone),
       viewerRole: "caregiver",
       isSelf: false,
@@ -223,9 +227,10 @@ export async function resolveAuthorizedMedicinePatient(
   const grant = await dbQueryOne<{
     guardian_id: string;
     display_name: string;
+    full_name: string;
     timezone: string;
   }>(
-    `SELECT g.guardian_id, p.display_name, p.timezone
+    `SELECT g.guardian_id, p.display_name, p.full_name, p.timezone
      FROM guardian_sharing_grants g
      JOIN profiles p ON p.id = g.guardian_id
      WHERE g.guardian_id = ? AND g.caregiver_id = ?
@@ -244,6 +249,7 @@ export async function resolveAuthorizedMedicinePatient(
   return {
     patientId: grant.guardian_id,
     patientName: grant.display_name,
+    patientFullName: grant.full_name || grant.display_name,
     patientTimezone: normalizeTimezone(grant.timezone),
     viewerRole: "caregiver",
     isSelf: false,
@@ -934,12 +940,37 @@ export async function scanAndCreatePrescriptionDraft(
         : parsed.generalInstructions;
   }
 
+  // Apply default 1-in-the-morning after-meal timing whenever an AI-extracted medicine did not clarify timing/food
+  draftMedicines = draftMedicines.map((m) => {
+    const hasTiming =
+      m.asNeeded ||
+      Boolean(m.intervalInstructions) ||
+      [
+        m.morningQuantity,
+        m.afternoonQuantity,
+        m.eveningQuantity,
+        m.nightQuantity,
+      ].some((v) => typeof v === "number" && v > 0);
+    return {
+      ...m,
+      morningQuantity: hasTiming ? m.morningQuantity : 1,
+      afternoonQuantity: hasTiming ? m.afternoonQuantity : 0,
+      nightQuantity: hasTiming ? m.nightQuantity : 0,
+      frequencyRaw: m.frequencyRaw || (hasTiming ? null : "1+0+0 (default)"),
+      foodInstructions: m.foodInstructions?.trim() || "After meal (খাওয়ার পর)",
+    };
+  });
+
+  const candidateNames = [target.patientFullName, target.patientName]
+    .map((n) => n.trim().toLowerCase())
+    .filter((n) => n.length >= 2);
+  const extractedLower = (patientNameExtracted ?? "").trim().toLowerCase();
+  const matchesAnyName = candidateNames.some((n) => {
+    const firstToken = n.split(/\s+/)[0];
+    return extractedLower.includes(firstToken);
+  });
   const patientMismatch = Boolean(
-    patientNameExtracted &&
-      target.patientName.trim().length > 2 &&
-      !patientNameExtracted
-        .toLowerCase()
-        .includes(target.patientName.trim().toLowerCase().split(/\s+/)[0])
+    extractedLower.length > 0 && candidateNames.length > 0 && !matchesAnyName
   );
   if (patientMismatch && !unresolvedFields.includes("patient_name_mismatch")) {
     unresolvedFields.push("patient_name_mismatch");
@@ -1396,77 +1427,48 @@ export async function confirmPrescriptionSelection(
   const nowIso = new Date().toISOString();
   const createdScheduleIds: string[] = [];
 
-  if (
-    rx.patientMismatchWarning &&
-    input.confirmItems.length > 0 &&
-    !input.confirmItems.every((i) => i.overridePatientMismatchConfirmed)
-  ) {
-    throw new AuthError(
-      "The patient name on this prescription appears different. Please explicitly confirm this prescription belongs to the intended person before activating schedules.",
-      409
-    );
-  }
+  const todayLocal = getLocalDateInTimezone(new Date(), target.patientTimezone);
 
   for (const item of input.confirmItems) {
     const med = rx.medicines.find((m) => m.id === item.medicineId);
     if (!med || med.reviewStatus === "removed") {
       throw new AuthError("Selected medicine item was not found in draft.", 404);
     }
-    if (med.needsDoctorClarification) {
-      throw new AuthError(
-        `${med.brandName || "This medicine"} is marked for doctor/pharmacist clarification and cannot be scheduled until resolved.`,
-        409
-      );
-    }
-    if (!med.brandName?.trim() && !med.genericName?.trim()) {
-      throw new AuthError(
-        "Medicine name is required before confirming a schedule.",
-        400
-      );
-    }
-    if (med.reviewStatus === "unreadable") {
-      throw new AuthError(
-        `${med.brandName || "This medicine"} has unreadable fields and cannot be scheduled until clarified.`,
-        409
-      );
-    }
-    if (med.durationType === "unknown") {
-      throw new AuthError(
-        `Treatment duration is missing or unclear for ${med.brandName || med.genericName}. Please confirm the exact duration, mark ongoing, or mark as-needed before scheduling.`,
-        409
-      );
-    }
-    if (
-      med.unresolvedFields.includes("conflicting_as_needed_and_fixed_schedule") ||
-      med.unresolvedFields.includes("strength") ||
-      med.unresolvedFields.includes("strength_unit")
-    ) {
-      throw new AuthError(
-        `${med.brandName || med.genericName} still has unresolved safety fields (${med.unresolvedFields.join(", ")}). Please review and correct them before scheduling.`,
-        409
-      );
-    }
+
+    const effectiveName =
+      med.brandName?.trim() || med.genericName?.trim() || "Medicine";
 
     const scheduleType: MedicineScheduleType = med.asNeeded
       ? "as_needed"
       : item.scheduleType ||
         (med.intervalInstructions ? "interval" : "daily");
 
-    if (scheduleType !== "as_needed" && item.reminderTimes.length === 0) {
-      throw new AuthError(
-        `Please select at least one reminder time for ${med.brandName || med.genericName}.`,
-        400
-      );
-    }
+    // Default to 1 in the morning (08:00) if no reminder time was clarified
+    const effectiveReminderTimes =
+      scheduleType === "as_needed"
+        ? []
+        : item.reminderTimes.length > 0
+          ? item.reminderTimes
+          : ["08:00"];
+
+    // Default unknown duration smoothly to ongoing so missing duration never blocks scheduling
+    const effectiveDurationType: MedicineDurationType =
+      med.durationType === "unknown"
+        ? scheduleType === "as_needed"
+          ? "as_needed"
+          : "ongoing"
+        : med.durationType;
+
+    const effectiveStartDate = item.startDate?.trim() || todayLocal;
 
     const preview = buildDeterministicSchedulePreview({
-      medicineName: med.brandName || med.genericName || "Medicine",
+      medicineName: effectiveName,
       scheduleType,
-      startDate: item.startDate,
-      durationType: med.durationType,
+      startDate: effectiveStartDate,
+      durationType: effectiveDurationType,
       durationValue: med.durationValue,
       durationUnit: med.durationUnit,
-      reminderTimes: item.reminderTimes,
+      reminderTimes: effectiveReminderTimes,
       weekdays: item.weekdays ?? null,
       intervalHours: item.intervalHours ?? null,
       timezone: target.patientTimezone,
@@ -1474,7 +1476,7 @@ export async function confirmPrescriptionSelection(
     });
 
     const label = [
-      med.brandName || med.genericName,
+      effectiveName,
       med.strengthValue && med.strengthUnit
         ? `${med.strengthValue}${med.strengthUnit}`
         : null,
@@ -1492,12 +1494,18 @@ export async function confirmPrescriptionSelection(
       med.prescribedQuantityUnit ||
       (med.dosageForm === "Capsule" ? "capsule" : "tablet");
     const dosageText = `${Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : 1} ${qtyUnit}`;
-    const instructions = [med.foodInstructions, med.specialInstructions]
+    const effectiveFood =
+      med.foodInstructions?.trim() || "After meal (খাওয়ার পর)";
+    const instructions = [effectiveFood, med.specialInstructions]
       .filter(Boolean)
       .join(" · ");
 
     const timesToCreate =
-      scheduleType === "as_needed" ? ["09:00"] : preview.reminderTimes;
+      scheduleType === "as_needed"
+        ? ["08:00"]
+        : preview.reminderTimes.length > 0
+          ? preview.reminderTimes
+          : ["08:00"];
     const medScheduleIds: string[] = [];
 
     for (const time of timesToCreate) {
@@ -1525,7 +1533,7 @@ export async function confirmPrescriptionSelection(
           med.strengthValue,
           med.strengthUnit,
           med.dosageForm || "Tablet",
-          med.foodInstructions,
+          effectiveFood,
           scheduleType,
           item.weekdays ? JSON.stringify(item.weekdays) : null,
           item.intervalHours ?? null,
@@ -1533,7 +1541,7 @@ export async function confirmPrescriptionSelection(
           preview.endDate,
           med.durationValue,
           med.durationUnit,
-          med.durationType,
+          effectiveDurationType,
           prescriptionId,
           med.id,
           Number.isFinite(qtyNum) && qtyNum > 0 ? qtyNum : 1,
@@ -1621,7 +1629,6 @@ export async function confirmPrescriptionSelection(
   );
 
   // Immediately generate today's eligible occurrences (respecting startDate & skipElapsedOnStart)
-  const todayLocal = getLocalDateInTimezone(new Date(), target.patientTimezone);
   await ensureDoseOccurrencesForDate(
     target.patientId,
     target.patientTimezone,

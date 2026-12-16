@@ -4,6 +4,7 @@ import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AuthProfile } from "@/lib/domain/types";
+import { getLocalDateInTimezone } from "@/lib/timezone";
 import {
   createMedicationSchedule,
   createPoolInvitation,
@@ -288,9 +289,9 @@ describe("Today Emotional Experience — Postgres service, privacy & garden rule
     ).rejects.toThrow();
 
     const now = new Date();
-    const lastYearToday = `${now.getUTCFullYear() - 1}-${String(
-      now.getUTCMonth() + 1
-    ).padStart(2, "0")}-${String(now.getUTCDate()).padStart(2, "0")}`;
+    const todayLocal = getLocalDateInTimezone(now, abir.timezone);
+    const [yr, mo, dy] = todayLocal.split("-");
+    const lastYearToday = `${Number(yr) - 1}-${mo}-${dy}`;
 
     const familyPhotoRes = await createFamilyMemory(abir, {
       imageDataUrl: TINY_PNG_DATA_URL,

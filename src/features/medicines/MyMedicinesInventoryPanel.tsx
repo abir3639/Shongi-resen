@@ -6,8 +6,10 @@ import {
   Bell,
   BookOpen,
   Check,
+  ExternalLink,
   FileText,
   Info,
+  Loader2,
   Mic,
   Package,
   Phone,
@@ -304,6 +306,52 @@ export function MyMedicinesInventoryPanel({
     audio.onerror = () => setPlayingReminderId(null);
     void audio.play().catch(() => setPlayingReminderId(null));
   }
+
+  // Live MedEx Bangladesh lookup when Medicine Knowledge Card opens
+  const [medexDetail, setMedexDetail] = useState<{
+    brandName: string;
+    genericName: string | null;
+    strength: string | null;
+    dosageForm: string | null;
+    manufacturer: string | null;
+    unitPriceText: string | null;
+    indications: string | null;
+    dosageGuide: string | null;
+    sideEffects: string | null;
+    precautions: string | null;
+    storageConditions: string | null;
+    sourceUrl: string;
+    sourceName: string;
+  } | null>(null);
+  const [medexLoading, setMedexLoading] = useState(false);
+
+  useEffect(() => {
+    if (!inspectedSchedule) {
+      return;
+    }
+    let active = true;
+    const q = inspectedSchedule.label || inspectedSchedule.genericName;
+    const timer = setTimeout(() => {
+      if (!active || !q) return;
+      setMedexDetail(null);
+      setMedexLoading(true);
+      void fetch(`/api/medicines/lookup?q=${encodeURIComponent(q)}&detail=1`)
+        .then((r) => r.json())
+        .then((data: { detail?: typeof medexDetail }) => {
+          if (active) setMedexDetail(data.detail ?? null);
+        })
+        .catch(() => {
+          if (active) setMedexDetail(null);
+        })
+        .finally(() => {
+          if (active) setMedexLoading(false);
+        });
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [inspectedSchedule]);
 
   const refInfo = inspectedSchedule
     ? lookupMedicineReference(
@@ -1024,8 +1072,108 @@ export function MyMedicinesInventoryPanel({
               </div>
             </div>
 
-            {/* General Medicine Reference Information */}
-            {refInfo ? (
+            {/* Live MedEx Bangladesh Reference Information (strictly separated from personal instructions) */}
+            {medexLoading && (
+              <div className="rounded-[18px] bg-[#FAFAFA] border border-[#EAEAEA] p-4 text-xs text-[#666666] flex items-center gap-2">
+                <Loader2 className="h-4 w-4 animate-spin text-[#FF5900]" />
+                <span>
+                  {isBn
+                    ? "MedEx বাংলাদেশ (medex.com.bd) থেকে ওষুধের তথ্য আনা হচ্ছে..."
+                    : "Fetching Bangladesh medicine info from MedEx (medex.com.bd)..."}
+                </span>
+              </div>
+            )}
+
+            {!medexLoading && medexDetail ? (
+              <div
+                data-testid="medex-knowledge-card"
+                className="rounded-[18px] bg-[#FAFAFA] border border-[#EAEAEA] p-4 space-y-3 text-xs sm:text-sm"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BookOpen className="h-4 w-4 text-[#FF5900]" />
+                    <p className="font-bold text-[#191919]">
+                      {isBn ? "MedEx বাংলাদেশ রেফারেন্স" : "MedEx Bangladesh Reference"} —{" "}
+                      {medexDetail.genericName || medexDetail.brandName}
+                    </p>
+                  </div>
+                  {medexDetail.unitPriceText && (
+                    <span className="rounded-full bg-[#FFF4EB] border border-[#F3D8C0] px-2.5 py-0.5 text-[11px] font-bold text-[#B83E00]">
+                      {medexDetail.unitPriceText}
+                    </span>
+                  )}
+                </div>
+
+                {(medexDetail.manufacturer || medexDetail.strength) && (
+                  <p className="text-xs text-[#555555]">
+                    {[
+                      medexDetail.dosageForm,
+                      medexDetail.strength,
+                      medexDetail.manufacturer,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                )}
+
+                {medexDetail.indications && (
+                  <div>
+                    <p className="font-bold text-[#191919]">
+                      {isBn ? "সাধারণ ব্যবহার (Indications)" : "Indications"}
+                    </p>
+                    <p className="text-[#555555] mt-0.5 leading-relaxed">
+                      {medexDetail.indications}
+                    </p>
+                  </div>
+                )}
+
+                {medexDetail.sideEffects && (
+                  <div>
+                    <p className="font-bold text-[#191919]">
+                      {isBn ? "সম্ভাব্য পার্শ্বপ্রতিক্রিয়া" : "Side effects"}
+                    </p>
+                    <p className="text-[#555555] mt-0.5 leading-relaxed">
+                      {medexDetail.sideEffects}
+                    </p>
+                  </div>
+                )}
+
+                {medexDetail.precautions && (
+                  <div>
+                    <p className="font-bold text-[#191919]">
+                      {isBn ? "সতর্কতা ও নির্দেশনা" : "Precautions & warnings"}
+                    </p>
+                    <p className="text-[#555555] mt-0.5 leading-relaxed">
+                      {medexDetail.precautions}
+                    </p>
+                  </div>
+                )}
+
+                {medexDetail.storageConditions && (
+                  <div>
+                    <p className="font-bold text-[#191919]">
+                      {isBn ? "সংরক্ষণ নির্দেশনা" : "Storage"}
+                    </p>
+                    <p className="text-[#555555] mt-0.5">
+                      {medexDetail.storageConditions}
+                    </p>
+                  </div>
+                )}
+
+                <div className="pt-2 border-t border-[#EAEAEA] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#666666]">
+                  <span>{medexDetail.sourceName}</span>
+                  <a
+                    href={medexDetail.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-bold text-[#C84400] hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>{isBn ? "MedEx-এ সম্পূর্ণ দেখুন" : "View full page on MedEx"}</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+            ) : !medexLoading && refInfo ? (
               <div className="rounded-[18px] bg-[#FAFAFA] border border-[#EAEAEA] p-4 space-y-3 text-xs sm:text-sm">
                 <div className="flex items-center gap-2">
                   <BookOpen className="h-4 w-4 text-[#FF5900]" />

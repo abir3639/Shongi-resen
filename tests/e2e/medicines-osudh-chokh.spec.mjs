@@ -381,6 +381,31 @@ async function main() {
       .getByTestId("prescription-confirm-success")
       .waitFor({ state: "visible" });
 
+    // Verify non-blocking confirmation when strength, duration, timing AND patient name are mismatched/missing
+    await pageMa.getByTestId("osudh-text-entry-btn").click();
+    await pageMa
+      .getByTestId("manual-rx-textarea")
+      .fill("Patient: Different Person\nRx\n1. Tab. Calcium");
+    await pageMa.getByTestId("parse-manual-rx-btn").click();
+    await pageMa.getByTestId("patient-mismatch-notice").waitFor({ state: "visible" });
+    await pageMa.getByTestId("review-notice-0").waitFor({ state: "visible" });
+    await pageMa.getByTestId("confirm-prescription-schedules-btn").click();
+    await pageMa
+      .getByTestId("prescription-confirm-success")
+      .waitFor({ state: "visible" });
+
+    // Verify live MedEx Bangladesh lookup inside Manual Add Medicine modal
+    await pageMa.getByTestId("add-med-btn").click();
+    await pageMa.getByPlaceholder("e.g. Camlo 5mg").fill("Sergel");
+    await pageMa.getByTestId("add-med-medex-search-btn").click();
+    await pageMa.waitForTimeout(1500);
+    const medexList = pageMa.getByTestId("medex-search-results");
+    if (await medexList.isVisible().catch(() => false)) {
+      await medexList.locator("button").first().click();
+      await pageMa.waitForTimeout(900);
+    }
+    await pageMa.keyboard.press("Escape");
+
     // Switch back to Today tab -> verify Timeline, Course Trackers & Due Action
     await pageMa.getByRole("tab", { name: "Today" }).click();
     await pageMa

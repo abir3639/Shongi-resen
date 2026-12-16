@@ -8,10 +8,13 @@ import {
   Check,
   CheckCircle2,
   Edit3,
+  ExternalLink,
   Eye,
   FileText,
   HelpCircle,
+  Loader2,
   Plus,
+  Search,
   ShieldAlert,
   Trash2,
   ZoomIn,
@@ -106,22 +109,22 @@ export function PrescriptionReviewPanel({
     useState<SourceBoundingBox | null>(null);
   const [editingMedId, setEditingMedId] = useState<string | null>(null);
   const [addingManualMed, setAddingManualMed] = useState(false);
-  const [patientMismatchAck, setPatientMismatchAck] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [medexBusyId, setMedexBusyId] = useState<string | null>(null);
+  const [medexNoteById, setMedexNoteById] = useState<
+    Record<string, { text: string; url?: string }>
+  >({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Per-medicine confirmation & reminder configuration
+  // Per-medicine confirmation & reminder configuration (never blocked by missing strength/duration/mismatch)
   const [configs, setConfigs] = useState<Record<string, MedScheduleDraftConfig>>(
     () => {
       const init: Record<string, MedScheduleDraftConfig> = {};
       for (const m of prescription.medicines) {
-        const canSelect =
-          m.reviewStatus === "clearly_read" &&
-          m.unresolvedFields.length === 0 &&
-          !m.needsDoctorClarification;
+        const hasName = Boolean(m.brandName?.trim() || m.genericName?.trim());
         init[m.id] = {
-          selected: canSelect,
+          selected: hasName && !m.needsDoctorClarification,
           startDate: localDate || "2026-12-16",
           morningTime: "08:00",
           afternoonTime: "14:00",
@@ -158,18 +161,18 @@ export function PrescriptionReviewPanel({
     }
   );
 
-  // Add missing medicine inline form state
+  // Add missing medicine inline form state (defaults to 1 in morning, after meal, ongoing)
   const [newMedName, setNewMedName] = useState("");
   const [newMedStrength, setNewMedStrength] = useState("");
   const [newMedUnit, setNewMedUnit] = useState("mg");
   const [newMedForm, setNewMedForm] = useState("Tablet");
   const [newMedMorning, setNewMedMorning] = useState("1");
   const [newMedAfternoon, setNewMedAfternoon] = useState("0");
-  const [newMedNight, setNewMedNight] = useState("1");
-  const [newMedFood, setNewMedFood] = useState("After food (খাবার পরে)");
-  const [newMedDurVal, setNewMedDurVal] = useState("7");
+  const [newMedNight, setNewMedNight] = useState("0");
+  const [newMedFood, setNewMedFood] = useState("After meal (খাওয়ার পর)");
+  const [newMedDurVal, setNewMedDurVal] = useState("");
   const [newMedDurType, setNewMedDurType] =
-    useState<MedicineDurationType>("fixed");
+    useState<MedicineDurationType>("ongoing");
 
   // Edit single medicine state
   const [editDraft, setEditDraft] = useState<{
@@ -282,22 +285,100 @@ export function PrescriptionReviewPanel({
     }
   }
 
+  async function handleEnrichFromMedex(med: PrescriptionMedicineRecord) {
+    const query = (med.brandName || med.genericName || "").trim();
+    if (!query || medexBusyId) return;
+    setMedexBusyId(med.id);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/api/medicines/lookup?q=${encodeURIComponent(query)}&detail=1`
+      );
+      const data = (await res.json()) as {
+        source?: string;
+        detail?: {
+          brandName: string;
+          genericName: string | null;
+          strength: string | null;
+          dosageForm: string | null;
+          manufacturer: string | null;
+          unitPriceText: string | null;
+          sourceUrl: string;
+        } | null;
+      };
+      if (!data.detail) {
+        setMedexNoteById((prev) => ({
+          ...prev,
+          [med.id]: {
+            text: isBn
+              ? "MedEx বাংলাদেশ-এ এই নামে কোনো ম্যাচ পাওয়া যায়নি।"
+              : "No live MedEx Bangladesh match found for this name.",
+          },
+        }));
+        return;
+      }
+
+      const d = data.detail;
+      const strengthMatch = d.strength?.match(/^([\d.+\s]+)\s*(.+)$/);
+      const updated = await onUpdateDraft(rx.id, {
+        updateMedicine: {
+          id: med.id,
+          genericName: med.genericName || d.genericName || null,
+          strengthValue:
+            med.strengthValue || (strengthMatch ? strengthMatch[1].trim() : null),
+          strengthUnit:
+            med.strengthUnit || (strengthMatch ? strengthMatch[2].trim() : null),
+          dosageForm: med.dosageForm || d.dosageForm || "Tablet",
+        },
+      });
+      setRx(updated);
+      setMedexNoteById((prev) => ({
+        ...prev,
+        [med.id]: {
+          text: [
+            d.genericName ? `Generic: ${d.genericName}` : null,
+            d.manufacturer,
+            d.unitPriceText,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          url: d.sourceUrl,
+        },
+      }));
+    } catch {
+      setMedexNoteById((prev) => ({
+        ...prev,
+        [med.id]: {
+          text: isBn
+            ? "MedEx থেকে তথ্য আনা যায়নি — আপনি তবুও সরাসরি সময়সূচীতে যোগ করতে পারবেন।"
+            : "Could not reach MedEx right now — you can still add to your schedule normally.",
+        },
+      }));
+    } finally {
+      setMedexBusyId(null);
+    }
+  }
+
   async function handleAddMissingMed(e: React.FormEvent) {
     e.preventDefault();
     if (!newMedName.trim() || busy) return;
     setBusy(true);
     setErrorMsg(null);
     try {
+      const mQty = Number(newMedMorning) || 0;
+      const aQty = Number(newMedAfternoon) || 0;
+      const nQty = Number(newMedNight) || 0;
+      const hasAny = mQty > 0 || aQty > 0 || nQty > 0;
       const updated = await onUpdateDraft(rx.id, {
         addMedicine: {
           brandName: newMedName.trim(),
           dosageForm: newMedForm,
           strengthValue: newMedStrength.trim() || null,
           strengthUnit: newMedStrength.trim() ? newMedUnit : null,
-          morningQuantity: Number(newMedMorning) || 0,
-          afternoonQuantity: Number(newMedAfternoon) || 0,
-          nightQuantity: Number(newMedNight) || 0,
-          foodInstructions: newMedFood.trim() || null,
+          morningQuantity: hasAny ? mQty : 1,
+          afternoonQuantity: hasAny ? aQty : 0,
+          nightQuantity: hasAny ? nQty : 0,
+          foodInstructions: newMedFood.trim() || "After meal (খাওয়ার পর)",
           durationValue:
             newMedDurType === "fixed" || newMedDurType === "calendar_month"
               ? Number(newMedDurVal) || 7
@@ -322,7 +403,7 @@ export function PrescriptionReviewPanel({
           ...prev,
           [newest.id]: {
             ...ensureConfig(newest),
-            selected: newest.reviewStatus === "clearly_read",
+            selected: true,
           },
         }));
       }
@@ -337,11 +418,8 @@ export function PrescriptionReviewPanel({
     return activeMeds.filter((m) => {
       if (m.reviewStatus === "confirmed") return false;
       const cfg = configs[m.id];
-      const blocked =
-        m.reviewStatus === "unreadable" ||
-        m.unresolvedFields.length > 0 ||
-        m.needsDoctorClarification;
-      return Boolean(cfg?.selected && !blocked);
+      const noName = !m.brandName?.trim() && !m.genericName?.trim();
+      return Boolean(cfg?.selected && !noName && !m.needsDoctorClarification);
     });
   }, [activeMeds, configs]);
 
@@ -354,16 +432,8 @@ export function PrescriptionReviewPanel({
     ) {
       setErrorMsg(
         isBn
-          ? "কমপক্ষে একটি যাচাইকৃত ওষুধ বা পরীক্ষা নির্বাচন করুন।"
-          : "Select at least one reviewed medicine or item to confirm."
-      );
-      return;
-    }
-    if (rx.patientMismatchWarning && !patientMismatchAck) {
-      setErrorMsg(
-        isBn
-          ? "প্রেসক্রিপশনের রোগীর নাম ভিন্ন মনে হচ্ছে — আগে নিশ্চিত করুন এটি সঠিক ব্যক্তির প্রেসক্রিপশন।"
-          : "Please acknowledge the patient name check above before activating schedules."
+          ? "কমপক্ষে একটি ওষুধ বা পরীক্ষা নির্বাচন করুন।"
+          : "Select at least one medicine or item to confirm."
       );
       return;
     }
@@ -387,7 +457,7 @@ export function PrescriptionReviewPanel({
             ? "as_needed"
             : "daily") as MedicineScheduleType,
           skipElapsedOnStart: cfg.skipElapsedOnStart,
-          overridePatientMismatchConfirmed: patientMismatchAck,
+          overridePatientMismatchConfirmed: true,
           initialInventoryQuantity: stockNum,
           inventoryUnit: cfg.stockUnit,
         };
@@ -506,33 +576,21 @@ export function PrescriptionReviewPanel({
         </div>
       )}
 
-      {/* Patient Name Mismatch Safety Guard */}
+      {/* Patient Name Notice (Informational Warning — Never Blocks Scheduling) */}
       {rx.patientMismatchWarning && (
         <div
-          role="alert"
-          className="rounded-[18px] bg-[#FFF1F0] border border-[#F3B5B0] p-4 space-y-2 text-xs sm:text-sm text-[#8E1C1C]"
+          role="status"
+          data-testid="patient-mismatch-notice"
+          className="rounded-[18px] bg-[#FFF6E5] border border-[#F0D399] p-4 space-y-1 text-xs sm:text-sm text-[#7A4F01]"
         >
           <p className="font-bold flex items-center gap-2">
             <ShieldAlert className="h-4 w-4 shrink-0" />
             <span>
               {isBn
-                ? `সতর্কতা: প্রেসক্রিপশনে রোগীর নাম "${rx.patientNameExtracted}" লেখা আছে।`
-                : `Patient name check: document reads "${rx.patientNameExtracted}".`}
+                ? `নোট: প্রেসক্রিপশনে রোগীর নাম "${rx.patientNameExtracted}" লেখা আছে — অনুগ্রহ করে দেখে নিন। আপনি চাইলে সরাসরি সময়সূচীতে যোগ করতে পারবেন।`
+                : `Heads up: document lists patient "${rx.patientNameExtracted}" — double-check if needed. You can still add these medicines to your schedule.`}
             </span>
           </p>
-          <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
-            <input
-              type="checkbox"
-              checked={patientMismatchAck}
-              onChange={(e) => setPatientMismatchAck(e.target.checked)}
-              className="h-4 w-4 accent-[#C62828]"
-            />
-            <span>
-              {isBn
-                ? "আমি নিশ্চিত করেছি এই প্রেসক্রিপশনটি সঠিক রোগীর জন্য।"
-                : "I confirm this prescription belongs to the intended person."}
-            </span>
-          </label>
         </div>
       )}
 
@@ -820,33 +878,41 @@ export function PrescriptionReviewPanel({
               activeMeds.map((med) => {
                 const cfg = ensureConfig(med);
                 const isConfirmed = med.reviewStatus === "confirmed";
-                const isBlocked =
-                  med.reviewStatus === "unreadable" ||
+                const noName = !med.brandName?.trim() && !med.genericName?.trim();
+                // Missing strength, missing duration, or patient mismatch show notices ONLY — never block adding!
+                const isBlocked = noName || med.needsDoctorClarification;
+                const hasNotices =
                   med.unresolvedFields.length > 0 ||
-                  med.needsDoctorClarification;
+                  med.reviewStatus === "needs_review" ||
+                  med.durationType === "unknown";
 
                 const statusBadge = isConfirmed
                   ? {
                       text: isBn ? "নিশ্চিত ও সক্রিয়" : "CONFIRMED",
                       cls: "bg-[#EDF9F1] text-[#116638] border-[#BFE6CE]",
                     }
-                  : med.reviewStatus === "unreadable"
+                  : med.needsDoctorClarification
                     ? {
-                        text: isBn ? "অস্পষ্ট" : "UNREADABLE",
+                        text: isBn ? "ডাক্তারকে জিজ্ঞাসা" : "CLARIFY",
                         cls: "bg-[#FFF1F0] text-[#B71C1C] border-[#F3B5B0]",
                       }
-                    : med.reviewStatus === "needs_review" ||
-                        med.needsDoctorClarification
+                    : hasNotices
                       ? {
-                          text: isBn ? "যাচাই করা প্রয়োজন" : "NEEDS REVIEW",
+                          text: isBn ? "তথ্য নোটসহ প্রস্তুত" : "READY · CHECK NOTES",
                           cls: "bg-[#FFF6E5] text-[#7D4B00] border-[#F0D399]",
                         }
                       : {
-                          text: isBn ? "পরিষ্কার পঠিত (নিশ্চিতকরণ বাকি)" : "CLEARLY READ",
+                          text: isBn ? "পরিষ্কার পঠিত" : "CLEARLY READ",
                           cls: "bg-[#FFF3E8] text-[#C84400] border-[#F3C8A4]",
                         };
 
                 const previewTimes = defaultTimesForMed(med, cfg);
+                const effectivePreviewDuration: MedicineDurationType =
+                  med.durationType === "unknown"
+                    ? med.asNeeded
+                      ? "as_needed"
+                      : "ongoing"
+                    : med.durationType;
                 const schedulePreview = !isBlocked
                   ? buildDeterministicSchedulePreview({
                       medicineName: med.brandName || med.genericName || "Medicine",
@@ -855,7 +921,7 @@ export function PrescriptionReviewPanel({
                           ? "as_needed"
                           : "daily",
                       startDate: cfg.startDate,
-                      durationType: med.durationType,
+                      durationType: effectivePreviewDuration,
                       durationValue: med.durationValue,
                       durationUnit: med.durationUnit,
                       reminderTimes: previewTimes,
@@ -927,7 +993,23 @@ export function PrescriptionReviewPanel({
                       </div>
 
                       {!isConfirmed && (
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={medexBusyId === med.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleEnrichFromMedex(med);
+                            }}
+                            className="min-h-9 px-3 rounded-full bg-[#FFF4EB] border border-[#F3D8C0] hover:border-[#FF5900] text-xs font-bold text-[#B83E00] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            {medexBusyId === med.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Search className="h-3.5 w-3.5" />
+                            )}
+                            <span>{isBn ? "MedEx তথ্য" : "MedEx BD"}</span>
+                          </button>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -997,7 +1079,10 @@ export function PrescriptionReviewPanel({
                           {isBn ? "খাবারের নিয়ম" : "Food"}
                         </span>
                         <p className="font-bold text-[#191919] mt-0.5">
-                          {med.foodInstructions || (isBn ? "উল্লেখ নেই" : "Not stated")}
+                          {med.foodInstructions ||
+                            (isBn
+                              ? "খাওয়ার পর (ডিফল্ট)"
+                              : "After meal (default)")}
                         </p>
                       </div>
                       <div className="rounded-[12px] bg-[#FAFAFA] border border-[#EFEFEF] p-2">
@@ -1016,8 +1101,8 @@ export function PrescriptionReviewPanel({
                               : med.durationValue && med.durationUnit
                                 ? `${med.durationValue} ${med.durationUnit}`
                                 : isBn
-                                  ? "অস্পষ্ট"
-                                  : "Unresolved"}
+                                  ? "চলবে (উল্লেখ নেই)"
+                                  : "Ongoing (not stated)"}
                         </p>
                       </div>
                       <div className="rounded-[12px] bg-[#FAFAFA] border border-[#EFEFEF] p-2">
@@ -1030,16 +1115,40 @@ export function PrescriptionReviewPanel({
                       </div>
                     </div>
 
-                    {/* Unresolved fields block notice */}
-                    {isBlocked && !isConfirmed && (
-                      <div className="rounded-[14px] bg-[#FFF4E8] border border-[#F3CFAF] px-3 py-2 text-xs text-[#7D3A0C] font-semibold">
+                    {/* MedEx Live Info Strip */}
+                    {medexNoteById[med.id] && (
+                      <div className="rounded-[12px] bg-[#F7FAF5] border border-[#D8E7D4] px-3 py-2 text-xs text-[#1E5939] flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold">
+                          MedEx BD: {medexNoteById[med.id].text}
+                        </span>
+                        {medexNoteById[med.id].url && (
+                          <a
+                            href={medexNoteById[med.id].url}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 font-bold underline"
+                          >
+                            <span>medex.com.bd</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Helpful Review Notices (Shown transparently, never restrict scheduling) */}
+                    {!isConfirmed && (hasNotices || med.needsDoctorClarification) && (
+                      <div
+                        data-testid={`review-notice-${med.sortOrder}`}
+                        className="rounded-[14px] bg-[#FFF8EE] border border-[#F3CFAF] px-3 py-2 text-xs text-[#7D4B00] font-semibold"
+                      >
                         {med.needsDoctorClarification
                           ? isBn
-                            ? "ডাক্তার বা ফার্মাসিস্টের সাথে নিশ্চিতকরণের জন্য চিহ্নিত — নিশ্চিত না হওয়া পর্যন্ত স্বয়ংক্রিয় রিমাইন্ডার তৈরি হবে না।"
-                            : "Marked for doctor/pharmacist clarification — scheduling blocked until resolved."
+                            ? "ডাক্তার বা ফার্মাসিস্টকে জিজ্ঞাসা করার জন্য চিহ্নিত। আবার ‘ডাক্তারকে জিজ্ঞাসা’ চাপলে সময়সূচীতে যোগ করতে পারবেন।"
+                            : "Flagged to ask doctor/pharmacist. Unflag anytime if you want to schedule it."
                           : isBn
-                            ? `স্বয়ংক্রিয় রিমাইন্ডার তৈরির আগে এই তথ্যগুলো সংশোধন করুন: ${med.unresolvedFields.join(", ")}`
-                            : `Edit & resolve before scheduling: ${med.unresolvedFields.join(", ")}`}
+                            ? `নোট (${med.unresolvedFields.join(", ") || "ডিফল্ট"}): অপূর্ণ তথ্য থাকলে সকাল ৮:০০ টায় খাওয়ার পর (চলবে) ডিফল্ট হিসেবে যোগ হবে — চাইলে সংশোধন করতে পারবেন।`
+                            : `Heads up (${med.unresolvedFields.join(", ") || "defaults"}): missing details won't block you — defaults to 1 in the morning after meal (ongoing). Tap Edit anytime to adjust.`}
                       </div>
                     )}
 

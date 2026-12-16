@@ -1,7 +1,15 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { AlertCircle, Mic, Plus, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  ExternalLink,
+  Loader2,
+  Mic,
+  Plus,
+  RefreshCw,
+  Search,
+} from "lucide-react";
 import { SlidingTrack } from "@/components/kivo/SlidingTrack";
 import { AppShell } from "@/components/layout/AppShell";
 import { Modal } from "@/components/ui/Modal";
@@ -77,12 +85,100 @@ export function GuardianMedicinesView() {
     null
   );
 
-  // Manual Add Medicine modal fields (preserves existing contract & tests)
+  // Manual Add Medicine modal fields (defaults: 1 in the morning after meal; optional live MedEx BD lookup)
   const [medLabel, setMedLabel] = useState("");
   const [medGeneric, setMedGeneric] = useState("");
   const [medDosage, setMedDosage] = useState("1 tablet");
-  const [medInstructions, setMedInstructions] = useState("After breakfast");
+  const [medInstructions, setMedInstructions] = useState("After meal");
   const [medTime, setMedTime] = useState("08:00");
+  const [medexSearching, setMedexSearching] = useState(false);
+  const [medexMatches, setMedexMatches] = useState<
+    {
+      brandName: string;
+      fullTitle: string;
+      strength: string | null;
+      dosageForm: string | null;
+      url: string;
+    }[]
+  >([]);
+  const [medexPickedInfo, setMedexPickedInfo] = useState<{
+    manufacturer: string | null;
+    unitPriceText: string | null;
+    sourceUrl: string;
+  } | null>(null);
+
+  async function handleSearchMedex() {
+    const q = medLabel.trim();
+    if (q.length < 2 || medexSearching) return;
+    setMedexSearching(true);
+    setMedexPickedInfo(null);
+    try {
+      const res = await fetch(
+        `/api/medicines/lookup?q=${encodeURIComponent(q)}`
+      );
+      const data = (await res.json()) as {
+        results?: {
+          brandName: string;
+          fullTitle: string;
+          strength: string | null;
+          dosageForm: string | null;
+          url: string;
+        }[];
+      };
+      setMedexMatches(data.results ?? []);
+    } catch {
+      setMedexMatches([]);
+    } finally {
+      setMedexSearching(false);
+    }
+  }
+
+  async function handlePickMedexMatch(item: {
+    brandName: string;
+    fullTitle: string;
+    strength: string | null;
+    dosageForm: string | null;
+    url: string;
+  }) {
+    setMedLabel(
+      [item.brandName, item.strength].filter(Boolean).join(" ").trim()
+    );
+    if (item.dosageForm) {
+      const lower = item.dosageForm.toLowerCase();
+      if (lower.includes("capsule")) setMedDosage("1 capsule");
+      else if (lower.includes("syrup") || lower.includes("suspension"))
+        setMedDosage("1 teaspoon");
+      else if (lower.includes("drop")) setMedDosage("1 drop");
+      else setMedDosage("1 tablet");
+    }
+    setMedexMatches([]);
+    setMedexSearching(true);
+    try {
+      const res = await fetch(
+        `/api/medicines/lookup?url=${encodeURIComponent(item.url)}&detail=1`
+      );
+      const data = (await res.json()) as {
+        detail?: {
+          genericName: string | null;
+          manufacturer: string | null;
+          unitPriceText: string | null;
+          sourceUrl: string;
+        } | null;
+      };
+      if (data.detail) {
+        if (data.detail.genericName) setMedGeneric(data.detail.genericName);
+        setMedexPickedInfo({
+          manufacturer: data.detail.manufacturer,
+          unitPriceText: data.detail.unitPriceText,
+          sourceUrl: data.detail.sourceUrl,
+        });
+      }
+    } catch {
+      // keep pre-filled brand/strength cleanly
+    } finally {
+      setMedexSearching(false);
+    }
+  }
 
   useEffect(() => {
     const init = setTimeout(() => setNowMs(Date.now()), 0);
@@ -148,8 +244,10 @@ export function GuardianMedicinesView() {
     setMedLabel("");
     setMedGeneric("");
     setMedDosage("1 tablet");
-    setMedInstructions("After breakfast");
+    setMedInstructions("After meal");
     setMedTime("08:00");
+    setMedexMatches([]);
+    setMedexPickedInfo(null);
     setAddMedOpen(false);
     setTimeout(() => {
       void refreshHub();
@@ -400,14 +498,70 @@ export function GuardianMedicinesView() {
             <span className="text-sm font-bold text-ink">
               {isBn ? "ওষুধের নাম" : "Medicine Name"}
             </span>
-            <input
-              value={medLabel}
-              onChange={(e) => setMedLabel(e.target.value)}
-              required
-              placeholder="e.g. Camlo 5mg"
-              className="w-full min-h-12 rounded-2xl bg-canvas border border-border-soft px-4 text-base text-ink"
-            />
+            <div className="flex gap-2">
+              <input
+                value={medLabel}
+                onChange={(e) => setMedLabel(e.target.value)}
+                required
+                placeholder="e.g. Camlo 5mg"
+                className="flex-1 min-w-0 min-h-12 rounded-2xl bg-canvas border border-border-soft px-4 text-base text-ink"
+              />
+              <button
+                type="button"
+                data-testid="add-med-medex-search-btn"
+                disabled={medexSearching || medLabel.trim().length < 2}
+                onClick={() => void handleSearchMedex()}
+                className="min-h-12 px-3.5 rounded-2xl bg-[#FFF4EB] border border-[#F3D8C0] text-[#B83E00] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                {medexSearching ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Search className="h-4 w-4" />
+                )}
+                <span>MedEx</span>
+              </button>
+            </div>
           </label>
+          {medexMatches.length > 0 && (
+            <div
+              data-testid="medex-search-results"
+              className="rounded-2xl bg-[#FFFDF9] border border-[#F3D8C0] p-2 max-h-44 overflow-y-auto space-y-1"
+            >
+              <p className="px-2 pt-1 text-[11px] font-bold text-[#B83E00]">
+                {isBn
+                  ? "MedEx বাংলাদেশ থেকে নির্বাচন করুন:"
+                  : "Pick from MedEx Bangladesh (medex.com.bd):"}
+              </p>
+              {medexMatches.map((item) => (
+                <button
+                  key={item.url}
+                  type="button"
+                  onClick={() => void handlePickMedexMatch(item)}
+                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#FFF3E8] text-xs sm:text-sm font-semibold text-[#191919] cursor-pointer transition-colors"
+                >
+                  {item.fullTitle}
+                </button>
+              ))}
+            </div>
+          )}
+          {medexPickedInfo && (
+            <div className="rounded-2xl bg-[#F7FAF5] border border-[#D8E7D4] px-3.5 py-2 text-xs text-[#1E5939] flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">
+                {[medexPickedInfo.manufacturer, medexPickedInfo.unitPriceText]
+                  .filter(Boolean)
+                  .join(" · ") || "Loaded from MedEx Bangladesh"}
+              </span>
+              <a
+                href={medexPickedInfo.sourceUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-bold underline"
+              >
+                <span>medex.com.bd</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          )}
           <label className="block space-y-1.5">
             <span className="text-sm font-bold text-ink">
               {isBn ? "জেনেরিক নাম (ঐচ্ছিক)" : "Generic Name (optional)"}
