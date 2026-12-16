@@ -181,6 +181,153 @@ async function ensurePgBootstrap(
         CREATE INDEX IF NOT EXISTS idx_private_realtime_user_seq
           ON private.realtime_events (target_user_id, seq)
       `);
+      // Idempotently ensure additive Today Experience tables exist on hosted Postgres
+      await runRaw(`
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'public.notifications'::regclass
+              AND conname = 'notifications_category_check'
+          ) THEN
+            ALTER TABLE public.notifications DROP CONSTRAINT notifications_category_check;
+          END IF;
+          ALTER TABLE public.notifications ADD CONSTRAINT notifications_category_check
+            CHECK (category IN (
+              'sos', 'medicines', 'meals', 'games', 'check_ins', 'invites', 'nudges',
+              'moments', 'memories', 'garden', 'fun'
+            ));
+        EXCEPTION WHEN undefined_table THEN NULL;
+        END $$;
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_moments (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid NOT NULL REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          sender_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          recipient_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          moment_type text NOT NULL CHECK (moment_type IN ('love', 'hug', 'good_morning', 'good_night', 'voice', 'photo', 'note')),
+          message_text text NOT NULL DEFAULT '',
+          audio_data_url text,
+          photo_data_url text,
+          reply_to_moment_id uuid REFERENCES public.family_moments(id) ON DELETE SET NULL,
+          read_at_utc timestamptz,
+          idempotency_key text,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.moment_reactions (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          moment_id uuid NOT NULL REFERENCES public.family_moments(id) ON DELETE CASCADE,
+          user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          reaction_key text NOT NULL CHECK (reaction_key IN ('heart', 'hug', 'smile', 'pray')),
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          UNIQUE (moment_id, user_id)
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.mood_entries (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          local_date date NOT NULL,
+          mood_level text NOT NULL CHECK (mood_level IN ('great', 'good', 'okay', 'sad', 'unwell')),
+          note text NOT NULL DEFAULT '',
+          audio_data_url text,
+          is_shared boolean NOT NULL DEFAULT false,
+          shared_with_user_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_gardens (
+          garden_key text PRIMARY KEY,
+          pool_id uuid REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          owner_id uuid REFERENCES public.profiles(id) ON DELETE CASCADE,
+          stage integer NOT NULL DEFAULT 1,
+          leaves_count integer NOT NULL DEFAULT 0,
+          flowers_count integer NOT NULL DEFAULT 0,
+          butterflies_count integer NOT NULL DEFAULT 0,
+          plants_count integer NOT NULL DEFAULT 0,
+          hearts_count integer NOT NULL DEFAULT 0,
+          decorations_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.garden_events (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          garden_key text NOT NULL REFERENCES public.family_gardens(garden_key) ON DELETE CASCADE,
+          pool_id uuid REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          actor_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          event_kind text NOT NULL,
+          reward_type text NOT NULL,
+          label_en text NOT NULL,
+          label_bn text NOT NULL,
+          dedupe_key text NOT NULL UNIQUE,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_memories (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          uploader_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          caption text NOT NULL DEFAULT '',
+          voice_caption_url text,
+          image_data_url text NOT NULL,
+          captured_date date NOT NULL,
+          audience_scope text NOT NULL DEFAULT 'family',
+          audience_user_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+          is_favorite boolean NOT NULL DEFAULT false,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.memory_reactions (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          memory_id uuid NOT NULL REFERENCES public.family_memories(id) ON DELETE CASCADE,
+          user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          reaction_key text NOT NULL DEFAULT 'heart',
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          UNIQUE (memory_id, user_id)
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.memory_comments (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          memory_id uuid NOT NULL REFERENCES public.family_memories(id) ON DELETE CASCADE,
+          author_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          body text NOT NULL,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.daily_fun_progress (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          local_date date NOT NULL,
+          activity_id text NOT NULL,
+          activity_kind text NOT NULL,
+          completed boolean NOT NULL DEFAULT true,
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          UNIQUE (user_id, local_date, activity_id)
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.user_today_preferences (
+          user_id uuid PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+          preferred_city text NOT NULL DEFAULT '',
+          city_lat double precision,
+          city_lng double precision,
+          companion_voice_lang text NOT NULL DEFAULT 'bn-BD',
+          notify_moments boolean NOT NULL DEFAULT true,
+          notify_memories boolean NOT NULL DEFAULT true,
+          notify_garden boolean NOT NULL DEFAULT true,
+          notify_fun boolean NOT NULL DEFAULT false,
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
     })().catch((err) => {
       globalForPg.__shongiPgBootstrapped = undefined;
       throw err;

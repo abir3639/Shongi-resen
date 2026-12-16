@@ -282,7 +282,15 @@ export interface AppNotification {
   id: string;
   recipientId: string;
   guardianId: string | null;
-  category: SharingCategory | "invites" | "nudges" | "sos";
+  category:
+    | SharingCategory
+    | "invites"
+    | "nudges"
+    | "sos"
+    | "moments"
+    | "memories"
+    | "garden"
+    | "fun";
   priority: "urgent" | "routine";
   titleEn: string;
   titleBn: string;
@@ -438,4 +446,182 @@ export interface CaregiverOverviewPayload {
   notifications: AppNotification[];
   preferences: NotificationPreference[];
   serverTimestampUtc: string;
+}
+
+
+// ============================================================================
+// Today Emotional Experience Types (Family Moments, Garden, Mood, Memories, Fun)
+// ============================================================================
+
+export type FamilyMomentType =
+  | "love"
+  | "hug"
+  | "good_morning"
+  | "good_night"
+  | "voice"
+  | "photo"
+  | "note";
+
+export type MomentReactionKey = "heart" | "hug" | "smile" | "pray";
+
+export interface FamilyMomentReaction {
+  id: string;
+  momentId: string;
+  userId: string;
+  userName: string;
+  reactionKey: MomentReactionKey;
+  createdAtUtc: string;
+}
+
+export interface FamilyMoment {
+  id: string;
+  poolId: string;
+  senderId: string;
+  senderName: string;
+  senderRelationship: string;
+  senderAvatarColor: string;
+  recipientId: string;
+  recipientName: string;
+  recipientRelationship: string;
+  momentType: FamilyMomentType;
+  messageText: string;
+  audioDataUrl: string | null;
+  photoDataUrl: string | null;
+  replyToMomentId: string | null;
+  readAtUtc: string | null;
+  createdAtUtc: string;
+  reactions: FamilyMomentReaction[];
+}
+
+export type DailyMoodLevel = "great" | "good" | "okay" | "sad" | "unwell";
+
+export interface DailyMoodEntry {
+  id: string;
+  userId: string;
+  userName?: string;
+  localDate: string;
+  moodLevel: DailyMoodLevel;
+  note: string;
+  audioDataUrl: string | null;
+  isShared: boolean;
+  sharedWithUserIds: string[];
+  createdAtUtc: string;
+}
+
+export type GardenEventKind =
+  | "daily_checkin"
+  | "family_call"
+  | "photo_shared"
+  | "daily_puzzle"
+  | "love_sent"
+  | "milestone";
+
+export type GardenRewardType =
+  | "leaf"
+  | "flower"
+  | "butterfly"
+  | "plant"
+  | "heart"
+  | "decoration";
+
+export interface FamilyGardenEvent {
+  id: string;
+  gardenKey: string;
+  actorId: string;
+  actorName: string;
+  eventKind: GardenEventKind;
+  rewardType: GardenRewardType;
+  labelEn: string;
+  labelBn: string;
+  createdAtUtc: string;
+}
+
+export interface FamilyGardenState {
+  gardenKey: string;
+  poolId: string | null;
+  stage: 1 | 2 | 3 | 4 | 5;
+  leavesCount: number;
+  flowersCount: number;
+  butterfliesCount: number;
+  plantsCount: number;
+  heartsCount: number;
+  decorations: string[];
+  totalGrowthPoints: number;
+  nextStagePoints: number;
+  updatedAtUtc: string;
+  recentEvents: FamilyGardenEvent[];
+}
+
+export type MemoryAudienceScope = "family" | "selected" | "private";
+
+export interface FamilyMemoryComment {
+  id: string;
+  memoryId: string;
+  authorId: string;
+  authorName: string;
+  body: string;
+  createdAtUtc: string;
+}
+
+export interface FamilyMemory {
+  id: string;
+  poolId: string | null;
+  uploaderId: string;
+  uploaderName: string;
+  uploaderRelationship: string;
+  caption: string;
+  voiceCaptionUrl: string | null;
+  imageDataUrl: string;
+  capturedDate: string;
+  audienceScope: MemoryAudienceScope;
+  audienceUserIds: string[];
+  isFavorite: boolean;
+  isOnThisDay: boolean;
+  createdAtUtc: string;
+  reactions: {
+    userId: string;
+    userName: string;
+    reactionKey: string;
+  }[];
+  comments: FamilyMemoryComment[];
+}
+
+export interface FamilyCircleMember {
+  userId: string;
+  displayName: string;
+  fullName: string;
+  relationshipLabel: string;
+  role: UserRole;
+  avatarColor: string;
+  phone: string;
+  timezone: string;
+  unreadMomentsCount: number;
+  lastMomentAtUtc: string | null;
+}
+
+export interface UserTodayPreferences {
+  preferredCity: string;
+  cityLat: number | null;
+  cityLng: number | null;
+  companionVoiceLang: "bn-BD" | "en-US";
+  notifyMoments: boolean;
+  notifyMemories: boolean;
+  notifyGarden: boolean;
+  notifyFun: boolean;
+}
+
+export interface TodayHubPayload {
+  poolId: string | null;
+  poolName: string | null;
+  moments: FamilyMoment[];
+  unreadMomentsCount: number;
+  familyCircle: FamilyCircleMember[];
+  garden: FamilyGardenState;
+  moodToday: DailyMoodEntry | null;
+  moodHistory7d: DailyMoodEntry[];
+  sharedFamilyMoods: DailyMoodEntry[];
+  memories: FamilyMemory[];
+  dailyFunCompletedIds: string[];
+  preferences: UserTodayPreferences;
+  aiConfigured: boolean;
 }

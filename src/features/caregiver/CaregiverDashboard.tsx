@@ -37,6 +37,11 @@ import {
   formatTimezoneDiffLabel,
   isGameActivelyPlaying,
 } from "@/lib/timezone";
+import { FamilyGardenCard } from "@/features/today/FamilyGardenCard";
+import { FamilyMomentsCard } from "@/features/today/FamilyMomentsCard";
+import { resolveDayPeriod } from "@/features/today/TodayGreeting";
+import { TodaysMemoryFrame } from "@/features/today/TodaysMemoryFrame";
+import { useTodayHub } from "@/features/today/useTodayHub";
 import { CaregiverShell, type CaregiverTab } from "./CaregiverShell";
 import { CaregiverSosPanel } from "./CaregiverSosPanel";
 import {
@@ -73,6 +78,15 @@ export function CaregiverDashboard({
     resolveSos,
     notify,
   } = useShongi();
+
+  const {
+    hub: todayHub,
+    sendMoment,
+    patchMoment,
+    uploadMemory,
+    patchMemory,
+    removeMemory,
+  } = useTodayHub();
 
   const [selectedParentId, setSelectedParentId] = useState<string>("all");
   const [nowMs, setNowMs] = useState<number>(0);
@@ -859,6 +873,59 @@ export function CaregiverDashboard({
                     </section>
                   </aside>
                 </div>
+
+                {/* Shared Family Warmth: Bidirectional Family Moments, Living Garden & Photo Memories */}
+                <section
+                  aria-label={
+                    isBn
+                      ? "পারিবারিক ভালোবাসা, বাগান ও স্মৃতি"
+                      : "Family Moments, Living Garden and Memories"
+                  }
+                  className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start pt-2"
+                >
+                  <div className="lg:col-span-4">
+                    <FamilyMomentsCard
+                      currentUserId={sessionProfile?.id ?? ""}
+                      lang={lang}
+                      nowMs={nowMs}
+                      moments={todayHub?.moments ?? []}
+                      familyCircle={todayHub?.familyCircle ?? []}
+                      connectHref="/caregiver/family"
+                      onSendMoment={sendMoment}
+                      onPatchMoment={patchMoment}
+                    />
+                  </div>
+                  <div className="lg:col-span-4">
+                    <FamilyGardenCard
+                      lang={lang}
+                      nowMs={nowMs}
+                      timeOfDay={resolveDayPeriod(
+                        nowMs > 0
+                          ? Number(
+                              new Intl.DateTimeFormat("en-GB", {
+                                hour: "2-digit",
+                                hour12: false,
+                                timeZone: caregiverTz,
+                              }).format(new Date(nowMs))
+                            )
+                          : 10
+                      )}
+                      garden={todayHub?.garden ?? null}
+                    />
+                  </div>
+                  <div className="lg:col-span-4">
+                    <TodaysMemoryFrame
+                      currentUserId={sessionProfile?.id ?? ""}
+                      lang={lang}
+                      nowMs={nowMs}
+                      memories={todayHub?.memories ?? []}
+                      familyCircle={todayHub?.familyCircle ?? []}
+                      onUploadMemory={uploadMemory}
+                      onPatchMemory={patchMemory}
+                      onDeleteMemory={removeMemory}
+                    />
+                  </div>
+                </section>
               </div>
             )}
           </>

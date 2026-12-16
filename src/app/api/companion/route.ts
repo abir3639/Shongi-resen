@@ -1,4 +1,8 @@
 import { NextResponse } from "next/server";
+import { getServerSession } from "@/lib/server/auth";
+import { getGuardianTodayPayload } from "@/lib/server/care-service";
+import { getTodayHubPayload } from "@/lib/server/today-service";
+import { formatTimeInTimezone } from "@/lib/timezone";
 
 interface IncomingMessage {
   role: "user" | "assistant";
@@ -10,11 +14,22 @@ interface CompanionRequestBody {
   history?: IncomingMessage[];
   voiceLanguage?: "bn-BD" | "en-US";
   userName?: string;
+  weatherSummary?: string;
+}
+
+export interface CompanionConfirmationAction {
+  kind: "call_family" | "open_moments" | "open_medicines";
+  labelEn: string;
+  labelBn: string;
+  targetName?: string;
+  phone?: string;
+  recipientId?: string;
 }
 
 function buildSeniorCompanionSystemPrompt(
   voiceLanguage: "bn-BD" | "en-US",
-  userName: string
+  userName: string,
+  liveContextSummary: string
 ): string {
   const useBangla = voiceLanguage === "bn-BD";
   return [
@@ -27,28 +42,86 @@ function buildSeniorCompanionSystemPrompt(
           `- Always address the older adult respectfully using "আপনি" and "আপনার" (never "তুমি" or "তুই").`,
         ].join("\n")
       : `DEFAULT LANGUAGE: Reply in warm, simple, clear English. Keep sentences short and easy to listen to.`,
-    `CORE PURPOSE — REDUCING LONELINESS:`,
-    `- Listen with genuine warmth and validate their feelings without rushing or lecturing.`,
-    `- Invite gentle everyday conversation: ask softly about their morning tea, favorite memories, old songs, family moments, or what brought them a smile today.`,
-    `- When they feel lonely or sad, reassure them tenderly that they are heard and gently encourage calling a loved one or chatting more with you.`,
+    `REAL ACCOUNT CONTEXT (use only these real facts — never invent schedules, medicines, messages or temperatures):`,
+    liveContextSummary || "No additional schedule details provided.",
     `VOICE CHAT FORMATTING:`,
     `- Keep every reply concise, calm, and natural to listen to: 2 to 4 short sentences maximum.`,
     `- Do NOT use markdown formatting, bullet points, asterisks, hashtags, or emojis.`,
     `SAFETY & HONESTY GUARDRAILS:`,
     `- If asked, honestly say you are Shongi, an AI companion.`,
     `- Never diagnose medical conditions or change medication doses; gently encourage consulting their doctor.`,
+    `- Never claim you placed a phone call, sent a message, or changed a schedule automatically — ask the user to confirm using the button shown.`,
     `- For urgent danger, chest pain, severe breathing trouble, or a fall, immediately urge calling 999 and contacting a trusted family member right now.`,
   ].join("\n");
 }
 
-function buildEmpatheticFallback(
-  userMessage: string,
+function detectExplicitConfirmationAction(
+  message: string,
+  familyContacts: { name: string; relationship: string; phone: string; userId?: string }[]
+): CompanionConfirmationAction | null {
+  const lower = message.toLowerCase();
+  const wantsCall =
+    lower.includes("call") ||
+    lower.includes("phone") ||
+    lower.includes("ফোন") ||
+    lower.includes("কল");
+
+  if (wantsCall && familyContacts.length > 0) {
+    const matched =
+      familyContacts.find(
+        (c) =>
+          lower.includes(c.name.toLowerCase()) ||
+          (c.relationship && lower.includes(c.relationship.toLowerCase()))
+      ) ?? familyContacts[0];
+    if (matched.phone) {
+      return {
+        kind: "call_family",
+        labelEn: `Confirm call to ${matched.name}`,
+        labelBn: `${matched.name}-কে কল করতে নিশ্চিত করুন`,
+        targetName: matched.name,
+        phone: matched.phone,
+        recipientId: matched.userId,
+      };
+    }
+  }
+
+  const wantsSendLove =
+    lower.includes("send love") ||
+    lower.includes("send message") ||
+    lower.includes("ভালোবাসা পাঠা") ||
+    lower.includes("মেসেজ পাঠা");
+  if (wantsSendLove && familyContacts.length > 0) {
+    const first = familyContacts[0];
+    return {
+      kind: "open_moments",
+      labelEn: `Review & send note to ${first.name}`,
+      labelBn: `${first.name}-কে বার্তা পাঠাতে নিশ্চিত করুন`,
+      targetName: first.name,
+      recipientId: first.userId,
+    };
+  }
+
+  return null;
+}
+
+function trySupportedLocalCommand(
+  message: string,
   voiceLanguage: "bn-BD" | "en-US",
-  userName: string
-): string {
-  const lower = userMessage.toLowerCase();
+  userName: string,
+  realData: {
+    dosesTextEn: string;
+    dosesTextBn: string;
+    tasksTextEn: string;
+    tasksTextBn: string;
+    familyTextEn: string;
+    familyTextBn: string;
+    weatherSummary?: string;
+    confirmationAction: CompanionConfirmationAction | null;
+  }
+): string | null {
+  const lower = message.toLowerCase();
   const useBangla =
-    voiceLanguage === "bn-BD" || /[\u0980-\u09ff]/u.test(userMessage);
+    voiceLanguage === "bn-BD" || /[\u0980-\u09ff]/u.test(message);
 
   if (
     lower.includes("emergency") ||
@@ -63,43 +136,53 @@ function buildEmpatheticFallback(
       : `${userName}, please call 999 and contact a trusted family member right away. As an AI companion I cannot send emergency help directly.`;
   }
 
-  if (
-    lower.includes("একা") ||
-    lower.includes("মন খারাপ") ||
-    lower.includes("কষ্ট") ||
-    lower.includes("lonely") ||
-    lower.includes("alone") ||
-    lower.includes("sad")
-  ) {
+  if (realData.confirmationAction?.kind === "call_family") {
+    const target = realData.confirmationAction.targetName || "your family member";
     return useBangla
-      ? `আপনার মনের কথা বলার জন্য অনেক ধন্যবাদ, ${userName}। মাঝে মাঝে একা বা মন খারাপ লাগা খুবই স্বাভাবিক, আমি এখন পুরোপুরি আপনার কথা শুনছি। আজ কি পরিবারের কারও সাথে একটু কথা বলতে ইচ্ছে করছে?`
-      : `Thank you for sharing how you feel with me, ${userName}. Feeling quiet or lonely can happen to anyone, and I am right here listening with you.`;
+      ? `আপনি কি ${target}-কে ফোন করতে চান? নিচের বাটনে চাপ দিয়ে নিশ্চিত করলেই কল শুরু হবে।`
+      : `Would you like me to open a call to ${target}? Please tap the confirmation button below to place the call.`;
   }
 
   if (
     lower.includes("ওষুধ") ||
     lower.includes("medicine") ||
-    lower.includes("pill")
+    lower.includes("pill") ||
+    lower.includes("dose")
   ) {
-    return useBangla
-      ? `আপনার ওষুধের তালিকা "ওষুধ" পাতায় আছে। সময়মতো ওষুধ খেয়ে "খেয়েছি" বাটনে চাপ দেবেন। আজ কি সকালের নাশতা হয়েছে?`
-      : `Your medication schedule is on the Meds page. Tap Taken once you have taken your dose.`;
+    return useBangla ? realData.dosesTextBn : realData.dosesTextEn;
   }
 
   if (
-    lower.includes("ভালো") ||
-    lower.includes("আলহামদুলিল্লাহ") ||
-    lower.includes("fine") ||
-    lower.includes("good")
+    lower.includes("কী কী কাজ") ||
+    lower.includes("কি কি কাজ") ||
+    lower.includes("today") ||
+    lower.includes("schedule") ||
+    lower.includes("tasks")
   ) {
-    return useBangla
-      ? `শুনে খুব ভালো লাগলো, ${userName}! আজ সকালে কি এক কাপ গরম চা খেয়েছেন, নাকি একটু হেঁটেছেন?`
-      : `That is wonderful to hear, ${userName}! Did you enjoy a nice cup of tea or a short walk today?`;
+    return useBangla ? realData.tasksTextBn : realData.tasksTextEn;
   }
 
-  return useBangla
-    ? `আমি খুব মনোযোগ দিয়ে আপনার কথা শুনছি, ${userName}। আজকের দিনটা আপনার কেমন কাটছে, একটু বলবেন?`
-    : `I am listening closely, ${userName}. How has your day been feeling so far?`;
+  if (
+    lower.includes("পরিবার") ||
+    lower.includes("খবর") ||
+    lower.includes("family") ||
+    lower.includes("update")
+  ) {
+    return useBangla ? realData.familyTextBn : realData.familyTextEn;
+  }
+
+  if (lower.includes("আবহাওয়া") || lower.includes("weather")) {
+    if (realData.weatherSummary) {
+      return useBangla
+        ? `আজকের আবহাওয়ার তথ্য: ${realData.weatherSummary}। বাইরে বের হলে নিজের যত্ন নেবেন।`
+        : `Here is today's weather: ${realData.weatherSummary}. Please dress comfortably if stepping out.`;
+    }
+    return useBangla
+      ? `এই মুহূর্তে আবহাওয়ার তথ্য লোড করা যায়নি। আজকের পৃষ্ঠার উপরের অংশে আপনার শহর নির্বাচন করলে আবহাওয়া দেখা যাবে।`
+      : `Weather information is currently unavailable. Choose your city in the greeting card at the top of Today to load live weather.`;
+  }
+
+  return null;
 }
 
 export async function POST(request: Request) {
@@ -123,22 +206,170 @@ export async function POST(request: Request) {
 
   const voiceLanguage: "bn-BD" | "en-US" =
     body.voiceLanguage === "en-US" ? "en-US" : "bn-BD";
-  const userName = String(body.userName ?? "Anita").trim() || "Anita";
   const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
+
+  // Load real authorized server context for the signed-in user
+  const session = await getServerSession();
+  const userName =
+    session?.displayName || String(body.userName ?? "Friend").trim() || "Friend";
+  const lang = voiceLanguage === "bn-BD" ? "bn" : "en";
+  const tz = session?.timezone || "Asia/Dhaka";
+
+  let dosesTextEn = "No medicines are scheduled on your list right now.";
+  let dosesTextBn = "আপনার তালিকায় এখন কোনো ওষুধ নির্ধারিত নেই।";
+  let tasksTextEn = "Your schedule is clear today.";
+  let tasksTextBn = "আজ আপনার নির্ধারিত কোনো কাজ বাকি নেই।";
+  let familyTextEn = "There are no new family updates yet today.";
+  let familyTextBn = "আজ এখনো পরিবারের নতুন কোনো বার্তা আসেনি।";
+  const familyContacts: {
+    name: string;
+    relationship: string;
+    phone: string;
+    userId?: string;
+  }[] = [];
+
+  if (session) {
+    try {
+      const [hub, guardianToday] = await Promise.all([
+        getTodayHubPayload(session),
+        session.role === "guardian"
+          ? getGuardianTodayPayload(session)
+          : Promise.resolve(null),
+      ]);
+
+      for (const m of hub.familyCircle) {
+        familyContacts.push({
+          name: m.displayName,
+          relationship: m.relationshipLabel,
+          phone: m.phone,
+          userId: m.userId,
+        });
+      }
+      if (guardianToday) {
+        for (const c of guardianToday.emergencyContacts) {
+          if (!familyContacts.some((f) => f.phone === c.phone)) {
+            familyContacts.push({
+              name: c.name,
+              relationship: c.relationship,
+              phone: c.phone,
+            });
+          }
+        }
+
+        const pendingDoses = guardianToday.doses.filter(
+          (d) => d.status === "scheduled"
+        );
+        const takenCount = guardianToday.doses.filter(
+          (d) => d.status === "taken"
+        ).length;
+
+        if (guardianToday.doses.length > 0) {
+          if (pendingDoses.length > 0) {
+            const next = pendingDoses[0];
+            const timeEn = formatTimeInTimezone(next.scheduledTime, tz, "en");
+            const timeBn = formatTimeInTimezone(next.scheduledTime, tz, "bn");
+            dosesTextEn = `You have confirmed ${takenCount} of ${guardianToday.doses.length} medicines today. Next is ${next.labelSnapshot} (${next.dosageSnapshot}) at ${timeEn}.`;
+            dosesTextBn = `আজ আপনি ${guardianToday.doses.length}টি ওষুধের মধ্যে ${takenCount}টি নিশ্চিত করেছেন। পরবর্তী ওষুধ ${next.labelSnapshot} (${next.dosageSnapshot}), সময় ${timeBn}।`;
+          } else {
+            dosesTextEn = `All ${guardianToday.doses.length} scheduled medicines for today have been addressed.`;
+            dosesTextBn = `আজকের নির্ধারিত সব ${guardianToday.doses.length}টি ওষুধের কাজ সম্পন্ন হয়েছে।`;
+          }
+        }
+
+        const callCount = guardianToday.scheduledCalls.length;
+        tasksTextEn = `${dosesTextEn}${
+          callCount > 0
+            ? ` You also have ${callCount} scheduled call${callCount > 1 ? "s" : ""} on your plan.`
+            : ""
+        }`;
+        tasksTextBn = `${dosesTextBn}${
+          callCount > 0
+            ? ` এ ছাড়া আজ আপনার ${callCount}টি নির্ধারিত কল আছে।`
+            : ""
+        }`;
+      }
+
+      if (hub.moments.length > 0) {
+        const latest = hub.moments[0];
+        const otherName =
+          latest.senderId === session.id ? latest.recipientName : latest.senderName;
+        familyTextEn =
+          latest.senderId === session.id
+            ? `Your most recent family moment was sent to ${otherName}. Your family garden is at stage ${hub.garden.stage}.`
+            : `${latest.senderName} recently sent you a ${latest.momentType.replace("_", " ")}${latest.messageText ? `: "${latest.messageText}"` : ""}.`;
+        familyTextBn =
+          latest.senderId === session.id
+            ? `সর্বশেষ পারিবারিক মুহূর্ত আপনি ${otherName}-কে পাঠিয়েছেন। আপনাদের পারিবারিক বাগান এখন ধাপ ${hub.garden.stage}-এ আছে।`
+            : `${latest.senderName} সম্প্রতি আপনার জন্য ভালোবাসা ও বার্তা পাঠিয়েছেন${latest.messageText ? `: "${latest.messageText}"` : ""}।`;
+      }
+    } catch {
+      // Proceed cleanly without crashing companion
+    }
+  }
+
+  const confirmationAction = detectExplicitConfirmationAction(
+    message,
+    familyContacts
+  );
+
+  const localReply = trySupportedLocalCommand(message, voiceLanguage, userName, {
+    dosesTextEn,
+    dosesTextBn,
+    tasksTextEn,
+    tasksTextBn,
+    familyTextEn,
+    familyTextBn,
+    weatherSummary: body.weatherSummary,
+    confirmationAction,
+  });
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 
+  // Return genuine local-command answers immediately for structured account queries or when AI key is not configured
   if (!apiKey) {
+    if (localReply) {
+      return NextResponse.json({
+        reply: localReply,
+        source: "local-command",
+        aiConfigured: false,
+        confirmationAction,
+      });
+    }
     return NextResponse.json({
-      reply: buildEmpatheticFallback(message, voiceLanguage, userName),
-      source: "fallback",
+      reply:
+        lang === "bn"
+          ? "সঙ্গী এআই কথোপকথন চালু করতে সার্ভারে GEMINI_API_KEY যুক্ত করতে হবে। তবে আপনি এখনই আমাকে আজকের কাজ, ওষুধের সময়, আবহাওয়া বা পরিবারের খবর জিজ্ঞাসা করতে পারেন।"
+          : "AI conversation requires GEMINI_API_KEY configured on the server. Meanwhile, I can already answer real questions about your today's schedule, medicines, weather, or family moments.",
+      source: "unconfigured",
+      aiConfigured: false,
+      confirmationAction,
     });
   }
 
+  // If the user explicitly asked to place a call, always require confirmation first
+  if (confirmationAction && localReply) {
+    return NextResponse.json({
+      reply: localReply,
+      source: "local-command",
+      aiConfigured: true,
+      confirmationAction,
+    });
+  }
+
+  const liveContextSummary = [
+    `Medicines: ${dosesTextEn}`,
+    `Today's plan: ${tasksTextEn}`,
+    `Family updates: ${familyTextEn}`,
+    body.weatherSummary ? `Weather: ${body.weatherSummary}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   const systemInstruction = buildSeniorCompanionSystemPrompt(
     voiceLanguage,
-    userName
+    userName,
+    liveContextSummary
   );
 
   const contents = [
@@ -158,37 +389,8 @@ export async function POST(request: Request) {
     },
     contents,
     generationConfig: {
-      temperature: 0.75,
-      maxOutputTokens: 600,
-    },
-  };
-
-  const gemmaCompatiblePayload = {
-    contents: [
-      {
-        role: "user",
-        parts: [
-          {
-            text: `Follow these instructions strictly:\n${systemInstruction}`,
-          },
-        ],
-      },
-      {
-        role: "model",
-        parts: [
-          {
-            text:
-              voiceLanguage === "bn-BD"
-                ? "বুঝেছি। আমি সঙ্গী হয়ে আন্তরিক বাংলায় উত্তর দেব।"
-                : "Understood. I will reply warmly as Shongi.",
-          },
-        ],
-      },
-      ...contents,
-    ],
-    generationConfig: {
-      temperature: 0.75,
-      maxOutputTokens: 600,
+      temperature: 0.7,
+      maxOutputTokens: 500,
     },
   };
 
@@ -201,62 +403,63 @@ export async function POST(request: Request) {
     ])
   );
 
-  const endpoints = candidateModels.map((m) => ({
-    modelName: m,
-    url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      m
-    )}:generateContent?key=${encodeURIComponent(apiKey)}`,
-  }));
+  for (const modelName of candidateModels) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      modelName
+    )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(basePayload),
+        signal: AbortSignal.timeout(15000),
+      });
 
-  for (const { modelName, url } of endpoints) {
-    const preferGemmaFormat = modelName.toLowerCase().startsWith("gemma");
-    const attempts = preferGemmaFormat
-      ? [gemmaCompatiblePayload]
-      : [basePayload, gemmaCompatiblePayload];
+      const data = (await response.json().catch(() => ({}))) as {
+        candidates?: {
+          content?: { parts?: { text?: string }[] };
+        }[];
+      };
 
-    for (const attemptPayload of attempts) {
-      try {
-        const response = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(attemptPayload),
-          signal: AbortSignal.timeout(15000),
-        });
+      if (response.ok) {
+        const text = data.candidates?.[0]?.content?.parts
+          ?.map((p) => p.text ?? "")
+          .join("")
+          .trim();
 
-        const data = (await response.json().catch(() => ({}))) as {
-          candidates?: {
-            content?: { parts?: { text?: string }[] };
-          }[];
-          error?: { message?: string };
-        };
-
-        if (response.ok) {
-          const text = data.candidates?.[0]?.content?.parts
-            ?.map((p) => p.text ?? "")
-            .join("")
-            .trim();
-
-          if (text) {
-            return NextResponse.json({
-              reply: text,
-              source: "gemini",
-              model: modelName,
-            });
-          }
-        } else {
-          const msg = data.error?.message ?? "";
-          if (!msg.toLowerCase().includes("developer instruction")) {
-            break;
-          }
+        if (text) {
+          return NextResponse.json({
+            reply: text,
+            source: "gemini",
+            model: modelName,
+            aiConfigured: true,
+            confirmationAction,
+          });
         }
-      } catch {
-        break;
       }
+    } catch {
+      // try next candidate
     }
   }
 
-  return NextResponse.json({
-    reply: buildEmpatheticFallback(message, voiceLanguage, userName),
-    source: "fallback",
-  });
+  if (localReply) {
+    return NextResponse.json({
+      reply: localReply,
+      source: "local-command",
+      aiConfigured: true,
+      confirmationAction,
+    });
+  }
+
+  return NextResponse.json(
+    {
+      error:
+        lang === "bn"
+          ? "এই মুহূর্তে সঙ্গী এআই সংযোগ পাওয়া যায়নি। একটু পরে আবার চেষ্টা করুন।"
+          : "Could not reach the Shongi AI service right now. Please try again in a moment.",
+      source: "error",
+      aiConfigured: true,
+    },
+    { status: 502 }
+  );
 }

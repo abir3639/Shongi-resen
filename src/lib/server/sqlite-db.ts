@@ -388,6 +388,129 @@ function initSchema(db: DatabaseSync) {
       created_at_utc TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_realtime_user_seq ON realtime_events(target_user_id, seq);
+
+    CREATE TABLE IF NOT EXISTS family_moments (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      sender_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      recipient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      moment_type TEXT NOT NULL CHECK (moment_type IN ('love', 'hug', 'good_morning', 'good_night', 'voice', 'photo', 'note')),
+      message_text TEXT NOT NULL DEFAULT '',
+      audio_data_url TEXT,
+      photo_data_url TEXT,
+      reply_to_moment_id TEXT REFERENCES family_moments(id) ON DELETE SET NULL,
+      read_at_utc TEXT,
+      idempotency_key TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_family_moments_pool ON family_moments(pool_id, created_at_utc);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_family_moments_idem ON family_moments(sender_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS moment_reactions (
+      id TEXT PRIMARY KEY,
+      moment_id TEXT NOT NULL REFERENCES family_moments(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      reaction_key TEXT NOT NULL CHECK (reaction_key IN ('heart', 'hug', 'smile', 'pray')),
+      created_at_utc TEXT NOT NULL,
+      UNIQUE (moment_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS mood_entries (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      local_date TEXT NOT NULL,
+      mood_level TEXT NOT NULL CHECK (mood_level IN ('great', 'good', 'okay', 'sad', 'unwell')),
+      note TEXT NOT NULL DEFAULT '',
+      audio_data_url TEXT,
+      is_shared INTEGER NOT NULL DEFAULT 0,
+      shared_with_user_ids TEXT NOT NULL DEFAULT '[]',
+      created_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_mood_entries_user ON mood_entries(user_id, local_date, created_at_utc);
+
+    CREATE TABLE IF NOT EXISTS family_gardens (
+      garden_key TEXT PRIMARY KEY,
+      pool_id TEXT REFERENCES family_pools(id) ON DELETE CASCADE,
+      owner_id TEXT REFERENCES profiles(id) ON DELETE CASCADE,
+      stage INTEGER NOT NULL DEFAULT 1,
+      leaves_count INTEGER NOT NULL DEFAULT 0,
+      flowers_count INTEGER NOT NULL DEFAULT 0,
+      butterflies_count INTEGER NOT NULL DEFAULT 0,
+      plants_count INTEGER NOT NULL DEFAULT 0,
+      hearts_count INTEGER NOT NULL DEFAULT 0,
+      decorations_json TEXT NOT NULL DEFAULT '[]',
+      updated_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS garden_events (
+      id TEXT PRIMARY KEY,
+      garden_key TEXT NOT NULL REFERENCES family_gardens(garden_key) ON DELETE CASCADE,
+      pool_id TEXT REFERENCES family_pools(id) ON DELETE CASCADE,
+      actor_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      event_kind TEXT NOT NULL CHECK (event_kind IN ('daily_checkin', 'family_call', 'photo_shared', 'daily_puzzle', 'love_sent', 'milestone')),
+      reward_type TEXT NOT NULL CHECK (reward_type IN ('leaf', 'flower', 'butterfly', 'plant', 'heart', 'decoration')),
+      label_en TEXT NOT NULL,
+      label_bn TEXT NOT NULL,
+      dedupe_key TEXT NOT NULL UNIQUE,
+      created_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_garden_events_key ON garden_events(garden_key, created_at_utc);
+
+    CREATE TABLE IF NOT EXISTS family_memories (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT REFERENCES family_pools(id) ON DELETE CASCADE,
+      uploader_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      caption TEXT NOT NULL DEFAULT '',
+      voice_caption_url TEXT,
+      image_data_url TEXT NOT NULL,
+      captured_date TEXT NOT NULL,
+      audience_scope TEXT NOT NULL DEFAULT 'family' CHECK (audience_scope IN ('family', 'selected', 'private')),
+      audience_user_ids TEXT NOT NULL DEFAULT '[]',
+      is_favorite INTEGER NOT NULL DEFAULT 0,
+      created_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_family_memories_pool ON family_memories(pool_id, created_at_utc);
+
+    CREATE TABLE IF NOT EXISTS memory_reactions (
+      id TEXT PRIMARY KEY,
+      memory_id TEXT NOT NULL REFERENCES family_memories(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      reaction_key TEXT NOT NULL DEFAULT 'heart',
+      created_at_utc TEXT NOT NULL,
+      UNIQUE (memory_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS memory_comments (
+      id TEXT PRIMARY KEY,
+      memory_id TEXT NOT NULL REFERENCES family_memories(id) ON DELETE CASCADE,
+      author_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_fun_progress (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      local_date TEXT NOT NULL,
+      activity_id TEXT NOT NULL,
+      activity_kind TEXT NOT NULL,
+      completed INTEGER NOT NULL DEFAULT 1,
+      created_at_utc TEXT NOT NULL,
+      UNIQUE (user_id, local_date, activity_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS user_today_preferences (
+      user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+      preferred_city TEXT NOT NULL DEFAULT '',
+      city_lat REAL,
+      city_lng REAL,
+      companion_voice_lang TEXT NOT NULL DEFAULT 'bn-BD',
+      notify_moments INTEGER NOT NULL DEFAULT 1,
+      notify_memories INTEGER NOT NULL DEFAULT 1,
+      notify_garden INTEGER NOT NULL DEFAULT 1,
+      notify_fun INTEGER NOT NULL DEFAULT 0,
+      updated_at_utc TEXT NOT NULL
+    );
   `);
 
   // Migrate legacy local SQLite DBs where meal_logs had updated_at_utc instead of updated_at

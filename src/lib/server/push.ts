@@ -29,7 +29,15 @@ function ensureVapid(): boolean {
 interface CreateNotificationInput {
   recipientId: string;
   guardianId?: string | null;
-  category: SharingCategory | "invites" | "nudges" | "sos";
+  category:
+    | SharingCategory
+    | "invites"
+    | "nudges"
+    | "sos"
+    | "moments"
+    | "memories"
+    | "garden"
+    | "fun";
   priority: "urgent" | "routine";
   titleEn: string;
   titleBn: string;
@@ -51,11 +59,15 @@ export async function createAndDispatchNotification(
   const now = new Date();
   const nowIso = now.toISOString();
 
-  // Re-verify caregiver access right before emitting any guardian-scoped notification
+  // Re-verify caregiver access right before emitting any guardian-scoped health notification
   if (
     input.guardianId &&
     input.guardianId !== input.recipientId &&
-    input.category !== "invites"
+    input.category !== "invites" &&
+    input.category !== "moments" &&
+    input.category !== "memories" &&
+    input.category !== "garden" &&
+    input.category !== "fun"
   ) {
     const grantCategory =
       input.category === "sos"
@@ -295,7 +307,7 @@ export async function listNotificationsForUser(
              OR n.category = 'nudges'
            )
          )
-         OR n.category = 'invites'
+         OR n.category IN ('invites', 'moments', 'memories', 'garden', 'fun')
        )
      ORDER BY n.created_at_utc DESC
      LIMIT 50`,

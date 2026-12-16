@@ -382,10 +382,10 @@ export function AppShell({
         </div>
       </header>
 
-      {/* Mobile Compact White Header */}
+      {/* Mobile Compact White Header — zero overlap down to 320px & A+ large text */}
       <header className="lg:hidden shrink-0 sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-[#EAEAEA] pt-safe">
-        <div className="max-w-5xl mx-auto px-2.5 min-[360px]:px-4 sm:px-6 h-15 flex items-center justify-between gap-1.5 min-[360px]:gap-2">
-          <div className="flex items-center gap-1 min-[360px]:gap-1.5 min-w-0">
+        <div className="max-w-5xl mx-auto px-3 min-[375px]:px-4 sm:px-6 min-h-[60px] py-1.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0 shrink">
             {showMobileBack && pathname !== "/parent" && (
               <button
                 type="button"
@@ -398,20 +398,30 @@ export function AppShell({
             )}
             <Link
               href="/parent"
-              className="min-h-11 flex items-center gap-1.5 min-[360px]:gap-2 rounded-xl pr-1 min-w-0"
+              aria-label={isBn ? "সঙ্গী হোম" : "Shongi home"}
+              className="min-h-11 flex items-center gap-2 rounded-xl min-w-0 shrink"
             >
-              <BrandLogo className="h-6.5 w-6.5 min-[360px]:h-7 min-[360px]:w-7 shrink-0" />
-              <ShongiWordmark tone="light" lang={lang} size="sm" />
+              <BrandLogo className="h-7 w-7 shrink-0" />
+              <span
+                className={
+                  state.a11y.largeText
+                    ? "hidden min-[410px]:inline-flex"
+                    : "hidden min-[355px]:inline-flex"
+                }
+              >
+                <ShongiWordmark tone="light" lang={lang} size="sm" />
+              </span>
             </Link>
           </div>
 
-          <div className="flex items-center gap-1 min-[360px]:gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {mobileRightAction}
             <button
               type="button"
               data-testid="header-sos-btn"
               onClick={() => setSosOpen(true)}
-              className="shongi-tap-scale min-h-10 px-2.5 min-[360px]:px-3 rounded-full bg-[#C62828] text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-xs cursor-pointer"
+              aria-label={dict.guardian.emergencySos}
+              className="shongi-tap-scale min-h-11 px-3 rounded-full bg-[#C62828] hover:bg-[#A61E1E] text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-[0_4px_12px_rgba(198,40,40,0.24)] cursor-pointer shrink-0"
             >
               <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
               <span>SOS</span>
@@ -420,7 +430,7 @@ export function AppShell({
               type="button"
               onClick={() => setLanguage(isBn ? "en" : "bn")}
               aria-label={isBn ? "Switch to English" : "বাংলায় দেখুন"}
-              className="shongi-tap-scale min-h-10 px-2 min-[360px]:px-2.5 rounded-[11px] bg-[#F4F4F4] text-xs font-bold text-[#191919] inline-flex items-center gap-1 cursor-pointer"
+              className="shongi-tap-scale min-h-11 px-2.5 rounded-[12px] bg-[#F4F4F4] hover:bg-[#EAEAEA] text-xs font-bold text-[#191919] inline-flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
             >
               <Languages className="h-3.5 w-3.5 text-[#626262] shrink-0" />
               <span>{isBn ? "EN" : "বাংলা"}</span>
@@ -430,7 +440,7 @@ export function AppShell({
               onClick={() => updateA11y({ largeText: !state.a11y.largeText })}
               aria-pressed={state.a11y.largeText}
               aria-label={isBn ? "বড় লেখা" : "Toggle larger text"}
-              className={`shongi-tap-scale min-h-10 min-w-9 min-[360px]:min-w-10 px-1.5 min-[360px]:px-2 rounded-[11px] border text-xs font-extrabold inline-flex items-center justify-center cursor-pointer ${
+              className={`shongi-tap-scale min-h-11 min-w-10 px-2 rounded-[12px] border text-xs font-extrabold inline-flex items-center justify-center cursor-pointer shrink-0 ${
                 state.a11y.largeText
                   ? "bg-[#FFF1E6] border-[#FF5900] text-[#C84400]"
                   : "bg-[#F4F4F4] border-transparent text-[#191919]"

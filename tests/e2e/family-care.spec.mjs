@@ -217,8 +217,11 @@ async function main() {
 
     // Verify clean new account has ZERO fictional medicines
     await pageMa
-      .getByRole("heading", { name: "No medicines scheduled yet" })
+      .getByTestId("clear-schedule-state")
       .waitFor({ state: "visible" });
+    assert.equal(await pageMa.getByText(/Your schedule is clear/i).count(), 1);
+    // Verify duplicate full-width SOS button was removed from Today (only header SOS exists)
+    assert.equal(await pageMa.getByTestId("guardian-sos-cta").count(), 0);
 
     // Add 2 real medicines via /parent/medicines
     await pageMa.goto(`${BASE_URL}/parent/medicines`, { waitUntil: "networkidle" });
@@ -569,7 +572,7 @@ async function main() {
     // ------------------------------------------------------------------
     await pageMa.goto(`${BASE_URL}/parent`, { waitUntil: "networkidle" });
     await pageMa.setViewportSize({ width: 360, height: 800 });
-    await pageMa.getByTestId("guardian-sos-cta").click();
+    await pageMa.getByTestId("header-sos-btn").click();
 
     // Opening modal alone creates ZERO server SOS incidents
     const beforeTrigger = await (

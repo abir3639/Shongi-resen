@@ -1,0 +1,598 @@
+/* ==========================================================================
+   Shongi 2 — Scoped Today Experience Stylesheet
+   Inherits Kivo tokens (#FFFFFF, #F8F8F8, #191919, #666666, #FF5900, #FF8A42,
+   #FFBB82, #FFF3E8, #EAEAEA) without touching globals.css or opening pages.
+   ========================================================================== */
+
+.todayRoot {
+  --today-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --today-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --today-coral: #ff5900;
+  --today-soft-orange: #ff8a42;
+  --today-peach: #ffbb82;
+  --today-light-peach: #fff3e8;
+  --today-garden-leaf: #2e7d52;
+  --today-garden-cream: #fbfaf5;
+  position: relative;
+}
+
+/* Entrance choreography */
+.enterUp {
+  animation: todayFadeUp 520ms var(--today-ease) both;
+}
+.stagger1 { animation-delay: 50ms; }
+.stagger2 { animation-delay: 110ms; }
+.stagger3 { animation-delay: 170ms; }
+.stagger4 { animation-delay: 230ms; }
+.stagger5 { animation-delay: 290ms; }
+
+@keyframes todayFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Offscreen animation pause for mid-range mobile battery & 60fps */
+.paused,
+.paused * {
+  animation-play-state: paused !important;
+}
+
+/* --------------------------------------------------------------------------
+   1. Personalized Animated Greeting & Time-Aware Sky
+   -------------------------------------------------------------------------- */
+.greetingSurface {
+  position: relative;
+  overflow: hidden;
+  border-radius: clamp(20px, 2.4vw, 28px);
+  border: 1px solid #eaeaea;
+  background: #ffffff;
+  transition: box-shadow 260ms var(--today-ease);
+}
+
+.greetingMorning {
+  background:
+    radial-gradient(circle at 86% 24%, rgba(255, 198, 128, 0.34), transparent 56%),
+    linear-gradient(135deg, #ffffff 0%, #fff8f0 64%, #fff0de 100%);
+}
+
+.greetingAfternoon {
+  background:
+    radial-gradient(circle at 85% 22%, rgba(255, 152, 74, 0.24), transparent 54%),
+    linear-gradient(135deg, #ffffff 0%, #fff9f3 66%, #fff1e2 100%);
+}
+
+.greetingEvening {
+  background:
+    radial-gradient(circle at 84% 26%, rgba(255, 118, 64, 0.26), transparent 55%),
+    linear-gradient(135deg, #ffffff 0%, #fff4ec 60%, #fde6d8 100%);
+}
+
+.greetingNight {
+  background:
+    radial-gradient(circle at 86% 22%, rgba(126, 116, 214, 0.22), transparent 55%),
+    linear-gradient(135deg, #faf9fe 0%, #f3f1fb 58%, #e9e6f7 100%);
+}
+
+.sunRays {
+  transform-origin: center;
+  animation: slowSpin 26s linear infinite;
+}
+
+.cloudDrift {
+  animation: cloudFloat 9s ease-in-out infinite alternate;
+}
+
+.cloudDriftSlow {
+  animation: cloudFloat 13s ease-in-out infinite alternate-reverse;
+}
+
+.birdGlide {
+  animation: birdFlight 7.5s ease-in-out infinite;
+}
+
+.starTwinkle {
+  animation: twinkle 3.6s ease-in-out infinite alternate;
+}
+
+.rainDrop {
+  animation: rainFall 1.3s linear infinite;
+}
+
+@keyframes slowSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes cloudFloat {
+  from { transform: translate3d(-5px, 0, 0); }
+  to { transform: translate3d(7px, -2px, 0); }
+}
+
+@keyframes birdFlight {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(8px, -4px, 0); }
+}
+
+@keyframes twinkle {
+  from { opacity: 0.35; transform: scale(0.86); }
+  to { opacity: 1; transform: scale(1.12); }
+}
+
+@keyframes rainFall {
+  0% { transform: translate3d(0, -6px, 0); opacity: 0; }
+  25% { opacity: 0.75; }
+  100% { transform: translate3d(-4px, 18px, 0); opacity: 0; }
+}
+
+/* --------------------------------------------------------------------------
+   2. Family Moments Hero Card & Dimensional Coral-Orange Heart
+   -------------------------------------------------------------------------- */
+.momentsCard {
+  position: relative;
+  overflow: hidden;
+  border-radius: clamp(22px, 2.4vw, 28px);
+  background:
+    radial-gradient(circle at 14% 12%, rgba(255, 255, 255, 0.56), transparent 46%),
+    radial-gradient(circle at 88% 82%, rgba(255, 89, 0, 0.24), transparent 52%),
+    linear-gradient(140deg, #fff5eb 0%, #ffe6d0 48%, #ffd1ae 100%);
+  border: 1px solid rgba(255, 138, 66, 0.26);
+  box-shadow:
+    0 14px 34px rgba(255, 89, 0, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.momentsParticle {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.92), rgba(255, 187, 130, 0.25));
+  animation: particleFloat 6.5s ease-in-out infinite;
+}
+
+@keyframes particleFloat {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.45; }
+  50% { transform: translate3d(4px, -11px, 0) scale(1.15); opacity: 0.85; }
+}
+
+.heartStage {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.heartIdle {
+  animation: heartFloat 5.2s ease-in-out infinite;
+  filter: drop-shadow(0 14px 20px rgba(226, 67, 16, 0.26));
+  transition: transform 240ms var(--today-spring);
+}
+
+.heartBurst {
+  animation: heartSpringPop 680ms var(--today-spring);
+}
+
+.heartGlowRing {
+  position: absolute;
+  inset: -10px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 118, 52, 0.45) 0%, transparent 70%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.heartGlowActive {
+  animation: loveGlowExpand 820ms var(--today-ease) forwards;
+}
+
+.miniBurstHeart {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  animation: burstHeartUp 950ms var(--today-ease) forwards;
+}
+
+@keyframes heartFloat {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-1.5deg) scale(1); }
+  50% { transform: translate3d(0, -6px, 0) rotate(2deg) scale(1.03); }
+}
+
+@keyframes heartSpringPop {
+  0% { transform: scale(1); }
+  22% { transform: scale(0.84); }
+  58% { transform: scale(1.16); }
+  82% { transform: scale(0.97); }
+  100% { transform: scale(1); }
+}
+
+@keyframes loveGlowExpand {
+  0% { transform: scale(0.6); opacity: 0.85; }
+  100% { transform: scale(1.7); opacity: 0; }
+}
+
+@keyframes burstHeartUp {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.4);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--tx, 0px), var(--ty, -46px), 0) scale(1.05);
+    opacity: 0;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3. Expressive Mood Characters
+   -------------------------------------------------------------------------- */
+.moodOption {
+  transition:
+    transform 240ms var(--today-spring),
+    opacity 220ms var(--today-ease),
+    background-color 220ms var(--today-ease),
+    border-color 220ms var(--today-ease);
+}
+
+.moodSelected {
+  transform: translateY(-3px) scale(1.05);
+}
+
+.moodQuiet {
+  opacity: 0.62;
+}
+
+.moodFaceGreat {
+  animation: moodJoyBounce 2.6s ease-in-out infinite;
+}
+
+.moodFaceGood {
+  animation: moodGentleNod 4.2s ease-in-out infinite;
+}
+
+@keyframes moodJoyBounce {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -3px, 0); }
+}
+
+@keyframes moodGentleNod {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(2.5deg); }
+}
+
+/* --------------------------------------------------------------------------
+   4. Family Circle Horizontal Track
+   -------------------------------------------------------------------------- */
+.circleRing {
+  position: relative;
+  padding: 3px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ffbb82, #ff5900);
+  transition: transform 200ms var(--today-ease);
+}
+
+.circleRingIdle {
+  padding: 2px;
+  border-radius: 9999px;
+  background: #eaeaea;
+  transition:
+    transform 200ms var(--today-ease),
+    background 200ms var(--today-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .circleRingIdle:hover,
+  .circleRing:hover {
+    transform: translateY(-2px);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. Living Family Garden Diorama
+   -------------------------------------------------------------------------- */
+.gardenCard {
+  position: relative;
+  overflow: hidden;
+  border-radius: clamp(22px, 2.4vw, 28px);
+  border: 1px solid #e6eadf;
+  background: linear-gradient(180deg, #fcfdf9 0%, #f5f9f1 100%);
+  box-shadow: 0 10px 28px rgba(46, 125, 82, 0.08);
+}
+
+.gardenStage {
+  position: relative;
+  border-radius: 20px;
+  overflow: hidden;
+  transition: transform 280ms var(--today-ease);
+}
+
+.gardenCanopy {
+  transform-origin: 50% 82%;
+  animation: canopySway 6.2s ease-in-out infinite;
+}
+
+.gardenTreeTap {
+  animation: treeRustle 600ms var(--today-spring);
+}
+
+.gardenButterfly {
+  animation: butterflyOrbit 8.5s ease-in-out infinite;
+}
+
+.gardenButterflyAlt {
+  animation: butterflyOrbit 10.5s ease-in-out infinite reverse;
+}
+
+.gardenPollen {
+  animation: pollenFloat 5.6s ease-in-out infinite;
+}
+
+.gardenFirefly {
+  animation: fireflyPulse 3.4s ease-in-out infinite alternate;
+}
+
+@keyframes canopySway {
+  0%, 100% { transform: rotate(-1.3deg); }
+  50% { transform: rotate(1.5deg); }
+}
+
+@keyframes treeRustle {
+  0% { transform: scale(1) rotate(0deg); }
+  25% { transform: scale(1.04, 0.96) rotate(-2.5deg); }
+  55% { transform: scale(0.98, 1.03) rotate(2deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+@keyframes butterflyOrbit {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-4deg); }
+  33% { transform: translate3d(14px, -9px, 0) rotate(6deg); }
+  66% { transform: translate3d(-8px, -13px, 0) rotate(-3deg); }
+}
+
+@keyframes pollenFloat {
+  0%, 100% { transform: translate3d(0, 0, 0); opacity: 0.35; }
+  50% { transform: translate3d(6px, -10px, 0); opacity: 0.85; }
+}
+
+@keyframes fireflyPulse {
+  from { opacity: 0.25; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1.2); }
+}
+
+/* --------------------------------------------------------------------------
+   6. Shongi AI Companion Animated Orange Energy Orb
+   -------------------------------------------------------------------------- */
+.companionCard {
+  position: relative;
+  overflow: hidden;
+  border-radius: clamp(22px, 2.4vw, 28px);
+  border: 1px solid #f0dfd1;
+  background:
+    radial-gradient(circle at 84% 24%, rgba(255, 187, 130, 0.38), transparent 52%),
+    linear-gradient(145deg, #ffffff 0%, #fff8f2 100%);
+}
+
+.orbWrap {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.orbWrapLarge {
+  width: 112px;
+  height: 112px;
+}
+
+.orbGlow {
+  position: absolute;
+  inset: -8px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 138, 66, 0.34), transparent 72%);
+  animation: orbBreathe 4.6s ease-in-out infinite;
+}
+
+.orbCore {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 32% 28%, #fff4e8 0%, #ffbb82 28%, #ff7a29 66%, #df4900 100%);
+  box-shadow:
+    0 12px 26px rgba(255, 89, 0, 0.28),
+    inset -8px -10px 18px rgba(164, 42, 0, 0.35),
+    inset 6px 8px 14px rgba(255, 255, 255, 0.65);
+  overflow: hidden;
+  animation: orbBreathe 4.6s ease-in-out infinite;
+}
+
+.orbSwirl {
+  position: absolute;
+  inset: -20%;
+  border-radius: 42%;
+  background: radial-gradient(circle at 40% 40%, rgba(255, 255, 255, 0.42), transparent 62%);
+  animation: slowSpin 9s linear infinite;
+}
+
+.orbListening .orbGlow {
+  animation: orbListenPulse 1.15s ease-in-out infinite;
+}
+
+.orbProcessing .orbSwirl {
+  animation: slowSpin 1.9s linear infinite;
+}
+
+.orbSpeaking .orbCore {
+  animation: orbSpeakPulse 0.9s ease-in-out infinite;
+}
+
+.orbOrbitDot {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #ff8a42;
+  top: 2px;
+  left: 50%;
+  transform-origin: 0 38px;
+  animation: slowSpin 7s linear infinite;
+}
+
+@keyframes orbBreathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.055); }
+}
+
+@keyframes orbListenPulse {
+  0%, 100% { transform: scale(0.95); opacity: 0.45; }
+  50% { transform: scale(1.3); opacity: 0.9; }
+}
+
+@keyframes orbSpeakPulse {
+  0%, 100% { transform: scale(1); }
+  45% { transform: scale(1.09); }
+}
+
+/* --------------------------------------------------------------------------
+   7. Daily Fun 3D Answer Flip & Celebration Confetti
+   -------------------------------------------------------------------------- */
+.flipScene {
+  perspective: 1000px;
+}
+
+.flipInner {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 520ms var(--today-ease);
+}
+
+.flipFlipped {
+  transform: rotateY(180deg);
+}
+
+.flipFace {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flipBack {
+  position: absolute;
+  inset: 0;
+  transform: rotateY(180deg);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.confettiPiece {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  pointer-events: none;
+  animation: confettiDrop 950ms var(--today-ease) forwards;
+}
+
+@keyframes confettiDrop {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(0.6); opacity: 1; }
+  100% { transform: translate3d(var(--cx, 0px), var(--cy, -44px), 0) rotate(220deg) scale(1); opacity: 0; }
+}
+
+/* --------------------------------------------------------------------------
+   8. Today's Memory Stacked Digital Photo Frame
+   -------------------------------------------------------------------------- */
+.memoryFrameOuter {
+  position: relative;
+  border-radius: clamp(22px, 2.4vw, 28px);
+  background:
+    radial-gradient(circle at 82% 18%, rgba(255, 187, 130, 0.34), transparent 54%),
+    #ffffff;
+  border: 1px solid #eaeaea;
+  box-shadow: 0 12px 30px rgba(25, 25, 25, 0.06);
+}
+
+.memoryStackBack {
+  position: relative;
+  border-radius: 20px;
+  background: #fff4ea;
+  border: 1px solid #f0dfd1;
+}
+
+.memoryPhotoDrift {
+  animation: kenBurnsSoft 16s ease-in-out infinite alternate;
+}
+
+@keyframes kenBurnsSoft {
+  from { transform: scale(1) translate3d(0, 0, 0); }
+  to { transform: scale(1.05) translate3d(-1.5%, -1%, 0); }
+}
+
+/* --------------------------------------------------------------------------
+   Reduced Motion (System + Shongi "Less Motion" toggle)
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .enterUp,
+  .sunRays,
+  .cloudDrift,
+  .cloudDriftSlow,
+  .birdGlide,
+  .starTwinkle,
+  .rainDrop,
+  .momentsParticle,
+  .heartIdle,
+  .heartBurst,
+  .heartGlowActive,
+  .miniBurstHeart,
+  .moodFaceGreat,
+  .moodFaceGood,
+  .gardenCanopy,
+  .gardenTreeTap,
+  .gardenButterfly,
+  .gardenButterflyAlt,
+  .gardenPollen,
+  .gardenFirefly,
+  .orbGlow,
+  .orbCore,
+  .orbSwirl,
+  .orbOrbitDot,
+  .confettiPiece,
+  .memoryPhotoDrift {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+:global(html.shongi-reduced-motion) .enterUp,
+:global(html.shongi-reduced-motion) .sunRays,
+:global(html.shongi-reduced-motion) .cloudDrift,
+:global(html.shongi-reduced-motion) .cloudDriftSlow,
+:global(html.shongi-reduced-motion) .birdGlide,
+:global(html.shongi-reduced-motion) .starTwinkle,
+:global(html.shongi-reduced-motion) .rainDrop,
+:global(html.shongi-reduced-motion) .momentsParticle,
+:global(html.shongi-reduced-motion) .heartIdle,
+:global(html.shongi-reduced-motion) .heartBurst,
+:global(html.shongi-reduced-motion) .moodFaceGreat,
+:global(html.shongi-reduced-motion) .moodFaceGood,
+:global(html.shongi-reduced-motion) .gardenCanopy,
+:global(html.shongi-reduced-motion) .gardenButterfly,
+:global(html.shongi-reduced-motion) .gardenButterflyAlt,
+:global(html.shongi-reduced-motion) .gardenPollen,
+:global(html.shongi-reduced-motion) .gardenFirefly,
+:global(html.shongi-reduced-motion) .orbGlow,
+:global(html.shongi-reduced-motion) .orbCore,
+:global(html.shongi-reduced-motion) .orbSwirl,
+:global(html.shongi-reduced-motion) .orbOrbitDot,
+:global(html.shongi-reduced-motion) .memoryPhotoDrift {
+  animation: none !important;
+  transition: none !important;
+}
