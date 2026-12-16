@@ -570,6 +570,200 @@ async function ensurePgBootstrap(
           created_at timestamptz NOT NULL DEFAULT now()
         )
       `);
+      // Living Veranda (Adda) additive schema bootstrap
+      await runRaw(`
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = 'public.notifications'::regclass
+              AND conname = 'notifications_category_check'
+          ) THEN
+            ALTER TABLE public.notifications DROP CONSTRAINT notifications_category_check;
+          END IF;
+          ALTER TABLE public.notifications ADD CONSTRAINT notifications_category_check
+            CHECK (category IN (
+              'sos', 'medicines', 'meals', 'games', 'check_ins', 'invites', 'nudges',
+              'moments', 'memories', 'garden', 'fun', 'letters', 'ludo', 'adda'
+            ));
+        EXCEPTION WHEN undefined_table THEN NULL;
+        END $$;
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.adda_preferences (
+          user_id uuid PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+          view_mode text NOT NULL DEFAULT 'veranda',
+          companion_id text NOT NULL DEFAULT 'tuni',
+          preferred_address text NOT NULL DEFAULT '',
+          atmosphere_override text NOT NULL DEFAULT 'auto',
+          ambient_sound_enabled boolean NOT NULL DEFAULT false,
+          animations_enabled boolean NOT NULL DEFAULT true,
+          memory_consent_enabled boolean NOT NULL DEFAULT false,
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.companion_memories (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          category text NOT NULL DEFAULT 'topic',
+          summary_text text NOT NULL,
+          follow_up_date date,
+          confirmed_by_user boolean NOT NULL DEFAULT true,
+          expires_at_utc timestamptz,
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_memory_albums (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid NOT NULL REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          creator_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          title text NOT NULL,
+          description text NOT NULL DEFAULT '',
+          cover_photo_url text,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        DO $$
+        BEGIN
+          ALTER TABLE public.family_memories
+            ADD COLUMN IF NOT EXISTS album_id uuid REFERENCES public.family_memory_albums(id) ON DELETE SET NULL,
+            ADD COLUMN IF NOT EXISTS location_label text NOT NULL DEFAULT '',
+            ADD COLUMN IF NOT EXISTS people_labels_json jsonb NOT NULL DEFAULT '[]'::jsonb;
+        EXCEPTION WHEN undefined_table THEN NULL;
+        END $$;
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.memory_voice_stories (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          memory_id uuid NOT NULL REFERENCES public.family_memories(id) ON DELETE CASCADE,
+          pool_id uuid REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          author_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          audio_data_url text NOT NULL,
+          duration_seconds integer NOT NULL DEFAULT 0,
+          transcript_note text NOT NULL DEFAULT '',
+          shared_with_family boolean NOT NULL DEFAULT false,
+          recipient_ids_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_letters (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid NOT NULL REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          sender_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          recipient_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          title text NOT NULL DEFAULT '',
+          body_text text NOT NULL DEFAULT '',
+          paper_style text NOT NULL DEFAULT 'ivory',
+          audio_data_url text,
+          photo_data_url text,
+          video_data_url text,
+          drawing_data_url text,
+          status text NOT NULL DEFAULT 'sent',
+          is_favorite boolean NOT NULL DEFAULT false,
+          is_archived boolean NOT NULL DEFAULT false,
+          read_at_utc timestamptz,
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_letter_replies (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          letter_id uuid NOT NULL REFERENCES public.family_letters(id) ON DELETE CASCADE,
+          author_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          body_text text NOT NULL DEFAULT '',
+          audio_data_url text,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.garden_plants (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          garden_key text NOT NULL REFERENCES public.family_gardens(garden_key) ON DELETE CASCADE,
+          pool_id uuid REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          planted_by_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          variety text NOT NULL,
+          plot_x integer NOT NULL DEFAULT 50,
+          plot_y integer NOT NULL DEFAULT 55,
+          growth_stage integer NOT NULL DEFAULT 1,
+          water_count integer NOT NULL DEFAULT 0,
+          last_watered_by_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          last_watered_at_utc timestamptz,
+          voice_note_url text,
+          note_text text NOT NULL DEFAULT '',
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.garden_contributions (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          garden_key text NOT NULL REFERENCES public.family_gardens(garden_key) ON DELETE CASCADE,
+          pool_id uuid REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          actor_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          action_kind text NOT NULL,
+          plant_id uuid REFERENCES public.garden_plants(id) ON DELETE SET NULL,
+          variety text,
+          message_text text NOT NULL DEFAULT '',
+          voice_note_url text,
+          idempotency_key text,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.courtyard_game_progress (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          game_key text NOT NULL,
+          sessions_played integer NOT NULL DEFAULT 0,
+          best_score integer NOT NULL DEFAULT 0,
+          difficulty text NOT NULL DEFAULT 'relaxed',
+          state_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+          last_played_at_utc timestamptz NOT NULL DEFAULT now(),
+          UNIQUE (user_id, game_key)
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.ludo_rooms (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          host_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          guest_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          mode text NOT NULL DEFAULT 'family',
+          status text NOT NULL DEFAULT 'waiting',
+          invite_code text NOT NULL,
+          state_json jsonb NOT NULL,
+          updated_at_utc timestamptz NOT NULL DEFAULT now(),
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.ludo_moves (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          room_id uuid NOT NULL REFERENCES public.ludo_rooms(id) ON DELETE CASCADE,
+          actor_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          turn_number integer NOT NULL,
+          action_type text NOT NULL,
+          payload_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+          idempotency_key text,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.leisure_playback_state (
+          user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          item_id text NOT NULL,
+          is_favorite boolean NOT NULL DEFAULT false,
+          last_position_sec integer NOT NULL DEFAULT 0,
+          play_count integer NOT NULL DEFAULT 0,
+          last_played_at_utc timestamptz,
+          PRIMARY KEY (user_id, item_id)
+        )
+      `);
     })().catch((err) => {
       globalForPg.__shongiPgBootstrapped = undefined;
       throw err;

@@ -290,7 +290,10 @@ export interface AppNotification {
     | "moments"
     | "memories"
     | "garden"
-    | "fun";
+    | "fun"
+    | "letters"
+    | "ludo"
+    | "adda";
   priority: "urgent" | "routine";
   titleEn: string;
   titleBn: string;

@@ -43,6 +43,7 @@ import { resolveDayPeriod } from "@/features/today/TodayGreeting";
 import { TodaysMemoryFrame } from "@/features/today/TodaysMemoryFrame";
 import { useTodayHub } from "@/features/today/useTodayHub";
 import { CaregiverMedicinesSection } from "@/features/medicines/CaregiverMedicinesSection";
+import { CaregiverFamilyConnectionSection } from "@/features/adda/CaregiverFamilyConnectionSection";
 import { CaregiverShell, type CaregiverTab } from "./CaregiverShell";
 import { CaregiverSosPanel } from "./CaregiverSosPanel";
 import {
@@ -927,6 +928,9 @@ export function CaregiverDashboard({
                     />
                   </div>
                 </section>
+
+                {/* Living Veranda Family Connection: Letters, Albums, Shared Garden & Remote Ludo */}
+                <CaregiverFamilyConnectionSection lang={lang} />
               </div>
             )}
           </>

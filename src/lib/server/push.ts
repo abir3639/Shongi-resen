@@ -37,7 +37,10 @@ interface CreateNotificationInput {
     | "moments"
     | "memories"
     | "garden"
-    | "fun";
+    | "fun"
+    | "letters"
+    | "ludo"
+    | "adda";
   priority: "urgent" | "routine";
   titleEn: string;
   titleBn: string;
@@ -67,7 +70,10 @@ export async function createAndDispatchNotification(
     input.category !== "moments" &&
     input.category !== "memories" &&
     input.category !== "garden" &&
-    input.category !== "fun"
+    input.category !== "fun" &&
+    input.category !== "letters" &&
+    input.category !== "ludo" &&
+    input.category !== "adda"
   ) {
     const grantCategory =
       input.category === "sos"

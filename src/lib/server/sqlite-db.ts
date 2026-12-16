@@ -720,7 +720,177 @@ function initSchema(db: DatabaseSync) {
       summary TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+
+    -- Living Veranda (Adda) Companion, Memories, Letters, Shared Garden, Games & Leisure
+    CREATE TABLE IF NOT EXISTS adda_preferences (
+      user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+      view_mode TEXT NOT NULL DEFAULT 'veranda',
+      companion_id TEXT NOT NULL DEFAULT 'tuni',
+      preferred_address TEXT NOT NULL DEFAULT '',
+      atmosphere_override TEXT NOT NULL DEFAULT 'auto',
+      ambient_sound_enabled INTEGER NOT NULL DEFAULT 0,
+      animations_enabled INTEGER NOT NULL DEFAULT 1,
+      memory_consent_enabled INTEGER NOT NULL DEFAULT 0,
+      updated_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS companion_memories (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      category TEXT NOT NULL DEFAULT 'topic',
+      summary_text TEXT NOT NULL,
+      follow_up_date TEXT,
+      confirmed_by_user INTEGER NOT NULL DEFAULT 1,
+      expires_at_utc TEXT,
+      created_at_utc TEXT NOT NULL,
+      updated_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS family_memory_albums (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      creator_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      cover_photo_url TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS memory_voice_stories (
+      id TEXT PRIMARY KEY,
+      memory_id TEXT NOT NULL REFERENCES family_memories(id) ON DELETE CASCADE,
+      pool_id TEXT REFERENCES family_pools(id) ON DELETE CASCADE,
+      author_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      audio_data_url TEXT NOT NULL,
+      duration_seconds INTEGER NOT NULL DEFAULT 0,
+      transcript_note TEXT NOT NULL DEFAULT '',
+      shared_with_family INTEGER NOT NULL DEFAULT 0,
+      recipient_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS family_letters (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      sender_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      recipient_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      title TEXT NOT NULL DEFAULT '',
+      body_text TEXT NOT NULL DEFAULT '',
+      paper_style TEXT NOT NULL DEFAULT 'ivory',
+      audio_data_url TEXT,
+      photo_data_url TEXT,
+      video_data_url TEXT,
+      drawing_data_url TEXT,
+      status TEXT NOT NULL DEFAULT 'sent',
+      is_favorite INTEGER NOT NULL DEFAULT 0,
+      is_archived INTEGER NOT NULL DEFAULT 0,
+      read_at_utc TEXT,
+      created_at_utc TEXT NOT NULL,
+      updated_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS family_letter_replies (
+      id TEXT PRIMARY KEY,
+      letter_id TEXT NOT NULL REFERENCES family_letters(id) ON DELETE CASCADE,
+      author_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      body_text TEXT NOT NULL DEFAULT '',
+      audio_data_url TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS garden_plants (
+      id TEXT PRIMARY KEY,
+      garden_key TEXT NOT NULL REFERENCES family_gardens(garden_key) ON DELETE CASCADE,
+      pool_id TEXT REFERENCES family_pools(id) ON DELETE CASCADE,
+      planted_by_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      variety TEXT NOT NULL,
+      plot_x INTEGER NOT NULL DEFAULT 50,
+      plot_y INTEGER NOT NULL DEFAULT 55,
+      growth_stage INTEGER NOT NULL DEFAULT 1,
+      water_count INTEGER NOT NULL DEFAULT 0,
+      last_watered_by_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      last_watered_at_utc TEXT,
+      voice_note_url TEXT,
+      note_text TEXT NOT NULL DEFAULT '',
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS garden_contributions (
+      id TEXT PRIMARY KEY,
+      garden_key TEXT NOT NULL REFERENCES family_gardens(garden_key) ON DELETE CASCADE,
+      pool_id TEXT REFERENCES family_pools(id) ON DELETE CASCADE,
+      actor_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      action_kind TEXT NOT NULL,
+      plant_id TEXT REFERENCES garden_plants(id) ON DELETE SET NULL,
+      variety TEXT,
+      message_text TEXT NOT NULL DEFAULT '',
+      voice_note_url TEXT,
+      idempotency_key TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS courtyard_game_progress (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      game_key TEXT NOT NULL,
+      sessions_played INTEGER NOT NULL DEFAULT 0,
+      best_score INTEGER NOT NULL DEFAULT 0,
+      difficulty TEXT NOT NULL DEFAULT 'relaxed',
+      state_json TEXT NOT NULL DEFAULT '{}',
+      last_played_at_utc TEXT NOT NULL,
+      UNIQUE (user_id, game_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS ludo_rooms (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT REFERENCES family_pools(id) ON DELETE CASCADE,
+      host_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      guest_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      mode TEXT NOT NULL DEFAULT 'family',
+      status TEXT NOT NULL DEFAULT 'waiting',
+      invite_code TEXT NOT NULL,
+      state_json TEXT NOT NULL,
+      updated_at_utc TEXT NOT NULL,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS ludo_moves (
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL REFERENCES ludo_rooms(id) ON DELETE CASCADE,
+      actor_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      turn_number INTEGER NOT NULL,
+      action_type TEXT NOT NULL,
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      idempotency_key TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS leisure_playback_state (
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      item_id TEXT NOT NULL,
+      is_favorite INTEGER NOT NULL DEFAULT 0,
+      last_position_sec INTEGER NOT NULL DEFAULT 0,
+      play_count INTEGER NOT NULL DEFAULT 0,
+      last_played_at_utc TEXT,
+      PRIMARY KEY (user_id, item_id)
+    );
   `);
+
+  // Idempotently extend family_memories with album/location/people columns
+  const memCols = db
+    .prepare("PRAGMA table_info(family_memories)")
+    .all() as Array<{ name: string }>;
+  const existingMemCols = new Set(memCols.map((c) => c.name));
+  const additiveMemCols: [string, string][] = [
+    ["album_id", "TEXT"],
+    ["location_label", "TEXT NOT NULL DEFAULT ''"],
+    ["people_labels_json", "TEXT NOT NULL DEFAULT '[]'"],
+  ];
+  for (const [col, def] of additiveMemCols) {
+    if (!existingMemCols.has(col)) {
+      db.exec(`ALTER TABLE family_memories ADD COLUMN ${col} ${def};`);
+    }
+  }
 
   // Idempotently extend medication_schedules with rich course/prescription columns
   const schedCols = db

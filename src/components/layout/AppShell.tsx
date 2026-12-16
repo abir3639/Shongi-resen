@@ -200,9 +200,9 @@ export function AppShell({
       icon: HeartPulse,
     },
     {
-      href: "/services?tab=care",
-      label: isBn ? "খেলা" : "Brain Games",
-      desc: isBn ? "স্মৃতি ও শব্দের মজার খেলা" : "Memory & Bangla recall",
+      href: "/services?tab=courtyard",
+      label: isBn ? "খেলার উঠান" : "Games Courtyard",
+      desc: isBn ? "১০টি ঐতিহ্যবাহী বাংলা খেলা ও লুডু" : "10 nostalgic Bengali games & family Ludo",
       icon: Gamepad2,
     },
     {
@@ -214,10 +214,13 @@ export function AppShell({
   ];
 
   const isMoreRouteActive = MORE_PATHS.some((p) => pathname.startsWith(p));
+  const normalizedPath = pathname.startsWith("/adda") ? "/services" : pathname;
   const activeHeaderId = isMoreRouteActive
     ? "more"
     : primaryTabs.find((item) =>
-        item.exact ? pathname === item.href : pathname.startsWith(item.href)
+        item.exact
+          ? normalizedPath === item.href
+          : normalizedPath.startsWith(item.href)
       )?.href ?? "/parent";
 
   return (
@@ -484,7 +487,9 @@ export function AppShell({
             const Icon = item.icon;
             const active =
               !moreSheetOpen &&
-              (item.exact ? pathname === item.href : pathname.startsWith(item.href));
+              (item.exact
+                ? normalizedPath === item.href
+                : normalizedPath.startsWith(item.href));
 
             return (
               <Link

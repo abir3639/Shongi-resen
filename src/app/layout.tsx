@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import {
+  Hind_Siliguri,
   Manrope,
-  Plus_Jakarta_Sans,
   Noto_Sans_Bengali,
+  Noto_Serif_Bengali,
+  Plus_Jakarta_Sans,
 } from "next/font/google";
 import "./globals.css";
 import { PwaProvider } from "@/components/pwa/PwaProvider";
@@ -25,6 +27,20 @@ const jakarta = Plus_Jakarta_Sans({
 const bengali = Noto_Sans_Bengali({
   subsets: ["bengali"],
   variable: "--font-bengali",
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
+});
+
+const bengaliSerif = Noto_Serif_Bengali({
+  subsets: ["bengali"],
+  variable: "--font-bn-serif",
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
+});
+
+const hindSiliguri = Hind_Siliguri({
+  subsets: ["bengali", "latin"],
+  variable: "--font-bn-body",
   weight: ["400", "500", "600", "700"],
   display: "swap",
 });
@@ -67,7 +83,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${manrope.variable} ${jakarta.variable} ${bengali.variable}`}
+      className={`${manrope.variable} ${jakarta.variable} ${bengali.variable} ${bengaliSerif.variable} ${hindSiliguri.variable}`}
       suppressHydrationWarning
     >
       <body className="antialiased">
