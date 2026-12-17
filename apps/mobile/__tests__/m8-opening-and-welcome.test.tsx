@@ -95,6 +95,22 @@ describe("Milestone M8 — Native Opening Animation, Full Kivo Welcome Page & Ph
     expect(getApiBaseUrl()).toBe(HOSTED_SHONGI_URL);
   });
 
+  it("locks production builds to live Shongi cloud, blocks overrides, and hides preview server switcher", async () => {
+    process.env.EXPO_PUBLIC_SHONGI_ENV = "production";
+    process.env.EXPO_PUBLIC_SHONGI_API_BASE_URL = HOSTED_SHONGI_URL;
+    expect(getApiBaseUrl()).toBe(HOSTED_SHONGI_URL);
+    await expect(
+      setServerUrlOverride("http://192.168.0.10:3000")
+    ).rejects.toThrow("Server override is disabled in production builds.");
+
+    const { getByTestId, queryByTestId } = render(wrap(<WelcomeScreen />));
+    fireEvent.press(getByTestId("opening-skip-btn"));
+    await waitFor(() => {
+      expect(queryByTestId("mobile-opening-stage")).toBeNull();
+    });
+    expect(queryByTestId("welcome-server-settings")).toBeNull();
+  });
+
   it("plays Cyera opening animation on first visit, skips to Kivo Welcome, and replays on tap", async () => {
     const { getByTestId, queryByTestId, getByText } = render(
       wrap(<WelcomeScreen />)

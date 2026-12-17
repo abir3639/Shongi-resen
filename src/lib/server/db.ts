@@ -900,6 +900,198 @@ async function ensurePgBootstrap(
           created_at_utc timestamptz NOT NULL DEFAULT now()
         )
       `);
+      // Phase 4-7 Caregiver Experience tables (idempotent full schema parity on hosted Postgres)
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.doctor_appointments (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid NOT NULL REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          guardian_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          title text NOT NULL,
+          clinician_name text NOT NULL DEFAULT '',
+          specialty text NOT NULL DEFAULT '',
+          clinic_name text NOT NULL DEFAULT '',
+          clinic_phone text NOT NULL DEFAULT '',
+          clinic_address text NOT NULL DEFAULT '',
+          scheduled_at_utc timestamptz NOT NULL,
+          timezone text NOT NULL DEFAULT 'Asia/Dhaka',
+          notes text NOT NULL DEFAULT '',
+          questions_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          assigned_to_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          linked_task_id uuid REFERENCES public.care_tasks(id) ON DELETE SET NULL,
+          status text NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'completed', 'cancelled')),
+          created_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE INDEX IF NOT EXISTS idx_doctor_appointments_guardian
+          ON public.doctor_appointments (guardian_id, scheduled_at_utc ASC)
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.doctor_visit_shares (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          guardian_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          created_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          token_hash text NOT NULL UNIQUE,
+          recipient_label text NOT NULL DEFAULT '',
+          included_sections_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          date_from date NOT NULL,
+          date_to date NOT NULL,
+          snapshot_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+          parent_authorized_by uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          parent_authorized_at timestamptz,
+          expires_at_utc timestamptz NOT NULL,
+          revoked_at_utc timestamptz,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE INDEX IF NOT EXISTS idx_doctor_visit_shares_guardian
+          ON public.doctor_visit_shares (guardian_id, created_at_utc DESC)
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.health_vault_documents (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid NOT NULL REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          guardian_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          uploaded_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          title text NOT NULL,
+          category text NOT NULL CHECK (category IN (
+            'prescription', 'test_report', 'hospital_document', 'vaccination',
+            'certificate', 'insurance', 'doctor_contact', 'emergency_info'
+          )),
+          document_date date,
+          provider_name text NOT NULL DEFAULT '',
+          notes text NOT NULL DEFAULT '',
+          tags_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          mime_type text NOT NULL DEFAULT 'application/octet-stream',
+          file_data_url text NOT NULL DEFAULT '',
+          file_size_bytes integer NOT NULL DEFAULT 0,
+          ocr_draft_json jsonb,
+          ocr_source_label text NOT NULL DEFAULT '',
+          shared_with_caregivers boolean NOT NULL DEFAULT true,
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE INDEX IF NOT EXISTS idx_health_vault_guardian_cat
+          ON public.health_vault_documents (guardian_id, category, created_at_utc DESC)
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_celebrations (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid NOT NULL REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          guardian_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          created_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          kind text NOT NULL DEFAULT 'scheduled_greeting' CHECK (kind IN (
+            'birthday', 'visit', 'eid', 'anniversary', 'scheduled_greeting', 'milestone'
+          )),
+          title text NOT NULL,
+          local_date date NOT NULL,
+          timezone text NOT NULL DEFAULT 'Asia/Dhaka',
+          message_text text NOT NULL DEFAULT '',
+          audio_data_url text NOT NULL DEFAULT '',
+          status text NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'sent', 'cancelled')),
+          sent_at_utc timestamptz,
+          cancelled_at_utc timestamptz,
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE INDEX IF NOT EXISTS idx_family_celebrations_guardian
+          ON public.family_celebrations (guardian_id, local_date ASC)
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_expenses (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid NOT NULL REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          guardian_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          created_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          title text NOT NULL,
+          category text NOT NULL DEFAULT 'medicine' CHECK (category IN (
+            'medicine', 'appointments', 'diagnostics', 'hospital',
+            'groceries', 'care', 'travel', 'custom'
+          )),
+          custom_category text NOT NULL DEFAULT '',
+          expense_date date NOT NULL,
+          currency text NOT NULL DEFAULT 'BDT',
+          amount_minor bigint NOT NULL CHECK (amount_minor >= 0),
+          exchange_rate_to_bdt double precision,
+          exchange_rate_date date,
+          payer_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          payer_name text NOT NULL DEFAULT '',
+          receipt_data_url text NOT NULL DEFAULT '',
+          linked_purchase_ref text,
+          notes text NOT NULL DEFAULT '',
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE INDEX IF NOT EXISTS idx_family_expenses_guardian_date
+          ON public.family_expenses (guardian_id, expense_date DESC)
+      `);
+      await runRaw(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_family_expenses_linked_purchase
+          ON public.family_expenses (guardian_id, linked_purchase_ref)
+          WHERE linked_purchase_ref IS NOT NULL AND linked_purchase_ref <> ''
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_expense_contributions (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          expense_id uuid NOT NULL REFERENCES public.family_expenses(id) ON DELETE CASCADE,
+          contributor_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          contributor_name text NOT NULL,
+          share_minor bigint NOT NULL CHECK (share_minor >= 0),
+          reimbursement_status text NOT NULL DEFAULT 'pending' CHECK (reimbursement_status IN ('pending', 'reimbursed', 'waived')),
+          reimbursed_at_utc timestamptz,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE INDEX IF NOT EXISTS idx_expense_contrib_expense
+          ON public.family_expense_contributions (expense_id)
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.caregiver_ai_cache (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          caregiver_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          guardian_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          grant_version_stamp text NOT NULL,
+          query_hash text NOT NULL,
+          response_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          expires_at_utc timestamptz NOT NULL
+        )
+      `);
+      await runRaw(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_cache_key
+          ON public.caregiver_ai_cache (caregiver_id, guardian_id, grant_version_stamp, query_hash)
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.consented_analytics_events (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          event_name text NOT NULL,
+          metadata_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE INDEX IF NOT EXISTS idx_consented_analytics_user
+          ON public.consented_analytics_events (user_id, created_at_utc DESC)
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_entitlements (
+          pool_id uuid PRIMARY KEY REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          plan_code text NOT NULL DEFAULT 'free' CHECK (plan_code IN ('free', 'family_plus', 'family_premium')),
+          is_preview_only boolean NOT NULL DEFAULT true,
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
       // Phase 8 P1-8: idempotently add Health Vault private storage columns & upload intents if table exists
       await runRaw(`
         DO $$
@@ -949,6 +1141,30 @@ async function ensurePgBootstrap(
           updated_at_utc timestamptz NOT NULL DEFAULT now(),
           UNIQUE (user_id, installation_id)
         )
+      `);
+      // Ensure RLS is enabled on all newly bootstrapped tables so PostgREST never exposes unprotected rows
+      await runRaw(`
+        DO $$
+        DECLARE
+          tbl text;
+        BEGIN
+          FOREACH tbl IN ARRAY ARRAY[
+            'doctor_appointments',
+            'doctor_visit_shares',
+            'health_vault_documents',
+            'family_celebrations',
+            'family_expenses',
+            'family_expense_contributions',
+            'caregiver_ai_cache',
+            'consented_analytics_events',
+            'family_entitlements',
+            'health_vault_upload_intents',
+            'mobile_push_devices'
+          ]
+          LOOP
+            EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', tbl);
+          END LOOP;
+        END $$;
       `);
     })().catch((err) => {
       globalForPg.__shongiPgBootstrapped = undefined;

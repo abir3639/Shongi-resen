@@ -580,12 +580,81 @@ export async function loginLocal(
         "INVALID_CREDENTIALS"
       );
     }
-    const row = await dbQueryOne<ProfileRow>(
+    let row = await dbQueryOne<ProfileRow>(
       "SELECT * FROM profiles WHERE id = ?",
       [data.user.id]
     );
     if (!row) {
-      throw new AuthError("Profile not found for this account.", 404, "PROFILE_NOT_FOUND");
+      const existingByEmail = await dbQueryOne<ProfileRow>(
+        "SELECT * FROM profiles WHERE lower(email) = ?",
+        [email]
+      );
+      if (existingByEmail?.deleted_at) {
+        await supabase.auth.signOut().catch(() => undefined);
+        throw new AuthError(
+          "Invalid email or password.",
+          401,
+          "INVALID_CREDENTIALS"
+        );
+      }
+      if (!existingByEmail) {
+        // Auto-provision public.profiles for a legitimately authenticated Supabase auth.users account
+        // that predated profile table creation, preserving authoritative app_metadata role.
+        const nowIso = new Date().toISOString();
+        const metaRole =
+          data.user.app_metadata?.role === "caregiver"
+            ? "caregiver"
+            : "guardian";
+        const rawFullName =
+          (typeof data.user.user_metadata?.full_name === "string" &&
+            data.user.user_metadata.full_name.trim()) ||
+          (typeof data.user.user_metadata?.name === "string" &&
+            data.user.user_metadata.name.trim()) ||
+          email.split("@")[0] ||
+          "Friend";
+        const displayName = rawFullName.split(/\s+/)[0] || rawFullName;
+        const avatarColor = AVATAR_TONES[crypto.randomInt(0, AVATAR_TONES.length)];
+        await dbTransaction(async (tx) => {
+          await tx.execute(
+            `INSERT INTO profiles (
+              id, role, relationship_label, display_name, full_name, email,
+              verified_email_at, phone, verified_phone_at, language, timezone,
+              onboarding_completed, avatar_color, created_at, updated_at
+            ) VALUES (?, ?, '', ?, ?, ?, ?, '', NULL, 'bn', 'Asia/Dhaka', FALSE, ?, ?, ?)
+            ON CONFLICT (id) DO NOTHING`,
+            [
+              data.user.id,
+              metaRole,
+              displayName,
+              rawFullName,
+              email,
+              nowIso,
+              avatarColor,
+              nowIso,
+              nowIso,
+            ]
+          );
+          if (metaRole === "guardian") {
+            await tx.execute(
+              `INSERT INTO medical_safety_profiles (guardian_id, blood_group, allergies, conditions, home_address, updated_at_utc)
+               VALUES (?, '', '[]', '[]', '', ?)
+               ON CONFLICT (guardian_id) DO NOTHING`,
+              [data.user.id, nowIso]
+            );
+          }
+        });
+        row = await dbQueryOne<ProfileRow>(
+          "SELECT * FROM profiles WHERE id = ?",
+          [data.user.id]
+        );
+      }
+    }
+    if (!row) {
+      throw new AuthError(
+        "Profile not found for this account.",
+        404,
+        "PROFILE_NOT_FOUND"
+      );
     }
     if (row.deleted_at) {
       await supabase.auth.signOut().catch(() => undefined);
