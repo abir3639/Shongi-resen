@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { FileText, ShieldCheck, ShieldOff } from "lucide-react";
+import { FileText, Lock, ShieldCheck, ShieldOff } from "lucide-react";
 
 interface ShareRow {
   id: string;
@@ -179,6 +179,149 @@ export function DoctorVisitShareRequests({
                 </span>
               </button>
             </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+interface VaultSummaryRow {
+  id: string;
+  title: string;
+  category: string;
+  documentDate: string | null;
+  sharedWithCaregivers: boolean;
+}
+
+/**
+ * P1-8 — Parent-controlled per-document sharing toggle for Private Health Vault files.
+ * Hiding a document cuts off caregiver listing and signed URL access immediately.
+ */
+export function ParentVaultPrivacyCard({
+  guardianId,
+  lang,
+}: {
+  guardianId: string;
+  lang: "en" | "bn";
+}) {
+  const isBn = lang === "bn";
+  const [docs, setDocs] = useState<VaultSummaryRow[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `/api/caregiver/vault?parent=${encodeURIComponent(guardianId)}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as { documents?: VaultSummaryRow[] };
+      setDocs(data.documents ?? []);
+    } catch {
+      // keep last known list when offline
+    }
+  }, [guardianId]);
+
+  useEffect(() => {
+    let active = true;
+    const t = setTimeout(() => {
+      if (active) void load();
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, [load]);
+
+  async function toggleSharing(doc: VaultSummaryRow) {
+    setBusyId(doc.id);
+    setError(null);
+    try {
+      const res = await fetch("/api/caregiver/vault", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          documentId: doc.id,
+          sharedWithCaregivers: !doc.sharedWithCaregivers,
+        }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      await load();
+    } catch {
+      setError(
+        isBn
+          ? "গোপনীয়তা পরিবর্তন করা যায়নি। আবার চেষ্টা করুন।"
+          : "Could not update document privacy. Please try again."
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  if (docs.length === 0) return null;
+
+  return (
+    <section
+      aria-labelledby="vault-privacy-heading"
+      data-testid="parent-vault-privacy-card"
+      className="shongi-card rounded-[20px] p-5 space-y-4"
+    >
+      <div className="flex items-center gap-2">
+        <Lock className="h-5 w-5 text-brand" aria-hidden="true" />
+        <h2 id="vault-privacy-heading" className="font-serif text-xl font-semibold text-ink">
+          {isBn ? "স্বাস্থ্য ভল্টের নথি ও গোপনীয়তা" : "Health Vault Document Privacy"}
+        </h2>
+      </div>
+      <p className="text-sm sm:text-base text-ink-secondary">
+        {isBn
+          ? "কোনো নথি ব্যক্তিগত করলে পরিবার সাথে সাথে সেটি দেখতে বা ডাউনলোড করতে পারবে না।"
+          : "Marking a document private blocks caregiver viewing and signed downloads immediately."}
+      </p>
+      {error && (
+        <p role="alert" className="rounded-xl bg-danger-soft text-danger px-3 py-2 text-sm font-bold">
+          {error}
+        </p>
+      )}
+      <ul className="space-y-2.5">
+        {docs.map((doc) => (
+          <li
+            key={doc.id}
+            className="rounded-2xl bg-canvas border border-border-soft p-3.5 flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <p className="font-bold text-ink text-sm sm:text-base break-words">
+                {doc.title}
+              </p>
+              <p className="text-xs text-ink-secondary">
+                {doc.sharedWithCaregivers
+                  ? isBn
+                    ? "অনুমোদিত পরিবারের সাথে শেয়ারকৃত"
+                    : "Shared with approved caregivers"
+                  : isBn
+                    ? "শুধুমাত্র আপনার জন্য ব্যক্তিগত"
+                    : "Private to you only"}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busyId === doc.id}
+              onClick={() => void toggleSharing(doc)}
+              className={`min-h-11 px-4 rounded-full text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-50 ${
+                doc.sharedWithCaregivers
+                  ? "bg-danger-soft text-danger"
+                  : "bg-brand text-white"
+              }`}
+            >
+              {doc.sharedWithCaregivers
+                ? isBn
+                  ? "ব্যক্তিগত করুন"
+                  : "Make private"
+                : isBn
+                  ? "পরিবারের সাথে শেয়ার করুন"
+                  : "Share with family"}
+            </button>
           </li>
         ))}
       </ul>

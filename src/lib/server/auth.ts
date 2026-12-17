@@ -792,7 +792,8 @@ export async function getProfileByIdLocal(
     "SELECT * FROM profiles WHERE id = ?",
     [userId]
   );
-  return row ? mapProfileRow(row) : null;
+  if (!row || row.deleted_at) return null;
+  return mapProfileRow(row);
 }
 
 export async function getSessionFromToken(

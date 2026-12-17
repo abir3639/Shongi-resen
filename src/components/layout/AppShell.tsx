@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -29,9 +30,14 @@ import {
 import { BrandLogo } from "@/components/illustrations/BrandArtwork";
 import { ShongiWordmark } from "@/components/kivo/ShongiWordmark";
 import { SlidingTrack } from "@/components/kivo/SlidingTrack";
-import { SosModal } from "@/features/sos/SosModal";
+import type { AuthProfile } from "@/lib/domain/types";
 import { t } from "@/lib/i18n";
 import { useShongi } from "@/lib/store";
+
+const SosModal = dynamic(
+  () => import("@/features/sos/SosModal").then((m) => m.SosModal),
+  { ssr: false }
+);
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -39,6 +45,7 @@ interface AppShellProps {
   showMobileBack?: boolean;
   mobileRightAction?: React.ReactNode;
   fixedViewport?: boolean;
+  initialProfile?: AuthProfile | null;
 }
 
 const MORE_PATHS = ["/connect", "/nutrition", "/bazar", "/scan", "/profile"];
@@ -48,6 +55,7 @@ export function AppShell({
   showMobileBack = false,
   mobileRightAction,
   fixedViewport = false,
+  initialProfile = null,
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -71,24 +79,30 @@ export function AppShell({
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
   const desktopFlyoutRef = useRef<HTMLDivElement | null>(null);
 
-  const lang = state.profile.language;
+  const effectiveProfile = sessionProfile ?? initialProfile;
+  const effectiveAuthLoading = authLoading && !initialProfile;
+
+  const lang =
+    sessionProfile?.language ??
+    initialProfile?.language ??
+    state.profile.language;
   const isBn = lang === "bn";
   const dict = t(lang);
 
   useEffect(() => {
-    if (authLoading) return;
-    if (!sessionProfile) {
+    if (effectiveAuthLoading) return;
+    if (!effectiveProfile) {
       router.replace("/welcome");
       return;
     }
-    if (!sessionProfile.onboardingCompleted) {
+    if (!effectiveProfile.onboardingCompleted) {
       router.replace("/onboarding");
       return;
     }
-    if (sessionProfile.role === "caregiver" && pathname !== "/profile") {
+    if (effectiveProfile.role === "caregiver" && pathname !== "/profile") {
       router.replace("/caregiver");
     }
-  }, [authLoading, pathname, router, sessionProfile]);
+  }, [effectiveAuthLoading, effectiveProfile, pathname, router]);
 
   useEffect(() => {
     if (!moreSheetOpen) return;
@@ -136,7 +150,7 @@ export function AppShell({
     };
   }, [desktopMoreOpen]);
 
-  if (authLoading || !sessionProfile) {
+  if (effectiveAuthLoading || !effectiveProfile) {
     return (
       <div className="min-h-dvh bg-white flex items-center justify-center p-6 text-ink-secondary font-semibold">
         {dict.common.loading}
@@ -144,7 +158,7 @@ export function AppShell({
     );
   }
 
-  if (sessionProfile.role === "caregiver" && pathname !== "/profile") {
+  if (effectiveProfile.role === "caregiver" && pathname !== "/profile") {
     return (
       <div className="min-h-dvh bg-white flex flex-col items-center justify-center p-6 text-center gap-4">
         <p className="text-lg font-bold text-ink">
@@ -252,7 +266,7 @@ export function AppShell({
             <div className="leading-tight">
               <ShongiWordmark tone="light" lang={lang} size="sm" />
               <span className="block text-[11px] font-medium text-[#626262] truncate max-w-[120px]">
-                {sessionProfile.displayName}
+                {effectiveProfile.displayName}
               </span>
             </div>
           </Link>
@@ -484,7 +498,7 @@ export function AppShell({
         aria-label="Mobile navigation"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#EAEAEA] shadow-[0_-6px_22px_rgba(25,25,25,0.06)] pb-safe"
       >
-        <div className="max-w-2xl mx-auto px-1.5 pt-1.5 grid grid-cols-5 gap-1">
+        <div className="max-w-2xl mx-auto px-1 sm:px-1.5 pt-1.5 grid grid-cols-5 gap-0.5 sm:gap-1">
           {primaryTabs.map((item) => {
             const Icon = item.icon;
             const active =
@@ -511,7 +525,7 @@ export function AppShell({
                   <Icon className="h-5 w-5 shrink-0" strokeWidth={2.2} />
                 </span>
                 <span
-                  className={`text-[clamp(10.5px,3vw,12px)] leading-tight truncate max-w-full ${
+                  className={`text-[clamp(9.5px,2.75vw,12px)] leading-tight truncate max-w-full ${
                     active
                       ? "font-bold text-[#C84400]"
                       : "font-medium text-[#626262]"
@@ -541,7 +555,7 @@ export function AppShell({
               <LayoutGrid className="h-5 w-5 shrink-0" strokeWidth={2.2} />
             </span>
             <span
-              className={`text-[clamp(10.5px,3vw,12px)] leading-tight truncate max-w-full ${
+              className={`text-[clamp(9.5px,2.75vw,12px)] leading-tight truncate max-w-full ${
                 moreSheetOpen || isMoreRouteActive
                   ? "font-bold text-[#C84400]"
                   : "font-medium text-[#626262]"
@@ -668,7 +682,7 @@ export function AppShell({
         </div>
       )}
 
-      <SosModal open={sosOpen} onClose={() => setSosOpen(false)} />
+      {sosOpen && <SosModal open={sosOpen} onClose={() => setSosOpen(false)} />}
 
       {toast && (
         <div

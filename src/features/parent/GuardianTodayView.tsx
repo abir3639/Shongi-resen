@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   Bell,
@@ -11,37 +12,127 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Modal } from "@/components/ui/Modal";
-import { DailyVoiceCheckInPanel } from "@/features/parent/DailyVoiceCheckInPanel";
-import { SosModal } from "@/features/sos/SosModal";
-import { DailyFunSection } from "@/features/today/DailyFunSection";
-import { DailyMoodCheckIn } from "@/features/today/DailyMoodCheckIn";
-import { FamilyCircleSection } from "@/features/today/FamilyCircleSection";
-import { FamilyGardenCard } from "@/features/today/FamilyGardenCard";
-import { FamilyMomentsCard } from "@/features/today/FamilyMomentsCard";
-import { ShongiCompanionCard } from "@/features/today/ShongiCompanionCard";
 import {
   resolveDayPeriod,
   TodayGreeting,
 } from "@/features/today/TodayGreeting";
 import styles from "@/features/today/TodayExperience.module.css";
-import { TodaysMemoryFrame } from "@/features/today/TodaysMemoryFrame";
 import { useTodayHub } from "@/features/today/useTodayHub";
 import { YourDayTimeline } from "@/features/today/YourDayTimeline";
-import type { FamilyMomentType } from "@/lib/domain/types";
+import type {
+  AuthProfile,
+  FamilyMomentType,
+  GuardianTodayPayload,
+} from "@/lib/domain/types";
 import { t } from "@/lib/i18n";
 import { useShongi } from "@/lib/store";
 import { formatDateInTimezone } from "@/lib/timezone";
 
-export function GuardianTodayView() {
+function DeferredCardSkeleton({ height = "h-44" }: { height?: string }) {
+  return (
+    <div
+      aria-hidden="true"
+      className={`${height} rounded-[24px] bg-[#FAFAFA] border border-[#EAEAEA]/80`}
+    />
+  );
+}
+
+const DailyVoiceCheckInPanel = dynamic(
+  () =>
+    import("@/features/parent/DailyVoiceCheckInPanel").then(
+      (m) => m.DailyVoiceCheckInPanel
+    ),
+  { ssr: false }
+);
+
+const SosModal = dynamic(
+  () => import("@/features/sos/SosModal").then((m) => m.SosModal),
+  { ssr: false }
+);
+
+const FamilyMomentsCard = dynamic(
+  () =>
+    import("@/features/today/FamilyMomentsCard").then(
+      (m) => m.FamilyMomentsCard
+    ),
+  { ssr: false, loading: () => <DeferredCardSkeleton height="h-56" /> }
+);
+
+const DailyMoodCheckIn = dynamic(
+  () =>
+    import("@/features/today/DailyMoodCheckIn").then(
+      (m) => m.DailyMoodCheckIn
+    ),
+  { ssr: false, loading: () => <DeferredCardSkeleton height="h-44" /> }
+);
+
+const FamilyGardenCard = dynamic(
+  () =>
+    import("@/features/today/FamilyGardenCard").then(
+      (m) => m.FamilyGardenCard
+    ),
+  { ssr: false, loading: () => <DeferredCardSkeleton height="h-56" /> }
+);
+
+const DailyFunSection = dynamic(
+  () =>
+    import("@/features/today/DailyFunSection").then((m) => m.DailyFunSection),
+  { ssr: false, loading: () => <DeferredCardSkeleton height="h-44" /> }
+);
+
+const FamilyCircleSection = dynamic(
+  () =>
+    import("@/features/today/FamilyCircleSection").then(
+      (m) => m.FamilyCircleSection
+    ),
+  { ssr: false, loading: () => <DeferredCardSkeleton height="h-40" /> }
+);
+
+const ShongiCompanionCard = dynamic(
+  () =>
+    import("@/features/today/ShongiCompanionCard").then(
+      (m) => m.ShongiCompanionCard
+    ),
+  { ssr: false, loading: () => <DeferredCardSkeleton height="h-44" /> }
+);
+
+const TodaysMemoryFrame = dynamic(
+  () =>
+    import("@/features/today/TodaysMemoryFrame").then(
+      (m) => m.TodaysMemoryFrame
+    ),
+  { ssr: false, loading: () => <DeferredCardSkeleton height="h-48" /> }
+);
+
+export function GuardianTodayView({
+  initialProfile = null,
+  initialGuardianData = null,
+}: {
+  initialProfile?: AuthProfile | null;
+  initialGuardianData?: GuardianTodayPayload | null;
+} = {}) {
   const {
     sessionProfile,
     guardianData,
+    seedInitialSession,
     performDoseAction,
     logMeal,
     sendQuickImOkay,
     refreshSessionAndData,
     notify,
   } = useShongi();
+
+  useEffect(() => {
+    if (initialProfile) {
+      seedInitialSession({
+        profile: initialProfile,
+        guardianData: initialGuardianData,
+      });
+    }
+  }, [initialGuardianData, initialProfile, seedInitialSession]);
+
+  const effectiveProfile = sessionProfile ?? initialProfile;
+  const effectiveGuardianData = guardianData ?? initialGuardianData;
 
   const {
     hub,
@@ -68,6 +159,7 @@ export function GuardianTodayView() {
   const [notifPrefsOpen, setNotifPrefsOpen] = useState(false);
   const [doseActionBusy, setDoseActionBusy] = useState(false);
   const [nowMs, setNowMs] = useState(0);
+  const [belowFoldReady, setBelowFoldReady] = useState(false);
   const [companionSignal, setCompanionSignal] = useState(0);
   const [externalCompose, setExternalCompose] = useState<{
     open: boolean;
@@ -76,7 +168,10 @@ export function GuardianTodayView() {
   } | null>(null);
 
   useEffect(() => {
-    const id = setTimeout(() => setNowMs(Date.now()), 0);
+    const id = setTimeout(() => {
+      setNowMs(Date.now());
+      setBelowFoldReady(true);
+    }, 0);
     const interval = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => {
       clearTimeout(id);
@@ -84,19 +179,19 @@ export function GuardianTodayView() {
     };
   }, []);
 
-  const lang = sessionProfile?.language ?? "en";
+  const lang = effectiveProfile?.language ?? "en";
   const isBn = lang === "bn";
   const dict = t(lang);
-  const tz = sessionProfile?.timezone ?? "Asia/Dhaka";
+  const tz = effectiveProfile?.timezone ?? "Asia/Dhaka";
 
-  const doses = guardianData?.doses ?? [];
-  const meals = guardianData?.meals ?? [];
-  const checkIns = guardianData?.checkIns ?? [];
-  const nudges = guardianData?.nudges ?? [];
-  const grants = guardianData?.grants ?? [];
+  const doses = effectiveGuardianData?.doses ?? [];
+  const meals = effectiveGuardianData?.meals ?? [];
+  const checkIns = effectiveGuardianData?.checkIns ?? [];
+  const nudges = effectiveGuardianData?.nudges ?? [];
+  const grants = effectiveGuardianData?.grants ?? [];
   const approvedGrants = grants.filter((g) => g.status === "approved");
-  const emergencyContacts = guardianData?.emergencyContacts ?? [];
-  const activeSos = guardianData?.activeSos ?? null;
+  const emergencyContacts = effectiveGuardianData?.emergencyContacts ?? [];
+  const activeSos = effectiveGuardianData?.activeSos ?? null;
 
   const hour =
     nowMs > 0
@@ -113,10 +208,10 @@ export function GuardianTodayView() {
   const dateLabel =
     nowMs > 0
       ? formatDateInTimezone(new Date(nowMs), tz, lang)
-      : guardianData?.localDate ?? "";
+      : effectiveGuardianData?.localDate ?? "";
 
   const localDate =
-    guardianData?.localDate ??
+    effectiveGuardianData?.localDate ??
     (nowMs > 0 ? new Date(nowMs).toISOString().slice(0, 10) : "");
 
   // Real scheduled dose priority selection
@@ -230,7 +325,7 @@ export function GuardianTodayView() {
   }
 
   return (
-    <AppShell>
+    <AppShell initialProfile={initialProfile}>
       <div className={`${styles.todayRoot} space-y-4 sm:space-y-5`}>
         {/* Active SOS Live Banner (ONLY visible when an actual SOS emergency is currently active — top header SOS always handles starting SOS) */}
         {activeSos && (
@@ -258,7 +353,7 @@ export function GuardianTodayView() {
 
         {/* 02. Personalized Animated Greeting */}
         <TodayGreeting
-          displayName={sessionProfile?.displayName ?? ""}
+          displayName={effectiveProfile?.displayName ?? ""}
           dateLabel={dateLabel}
           hour={hour}
           lang={lang}
@@ -270,7 +365,7 @@ export function GuardianTodayView() {
         {/* Priority Important Task: When a medicine is due/upcoming, show directly beneath greeting */}
         {prioritizeDueDoseAboveMoments && (
           <YourDayTimeline
-            displayName={sessionProfile?.displayName ?? ""}
+            displayName={effectiveProfile?.displayName ?? ""}
             lang={lang}
             timezone={tz}
             doses={doses}
@@ -417,23 +512,27 @@ export function GuardianTodayView() {
           <div className="contents xl:block xl:col-span-4 xl:space-y-5">
             {/* 03. Family Moments */}
             <div className="order-1">
-              <FamilyMomentsCard
-                currentUserId={sessionProfile?.id ?? ""}
-                lang={lang}
-                nowMs={nowMs}
-                moments={hub?.moments ?? []}
-                familyCircle={hub?.familyCircle ?? []}
-                onSendMoment={sendMoment}
-                onPatchMoment={patchMoment}
-                externalCompose={externalCompose}
-                onClearExternalCompose={() => setExternalCompose(null)}
-              />
+              {belowFoldReady ? (
+                <FamilyMomentsCard
+                  currentUserId={effectiveProfile?.id ?? ""}
+                  lang={lang}
+                  nowMs={nowMs}
+                  moments={hub?.moments ?? []}
+                  familyCircle={hub?.familyCircle ?? []}
+                  onSendMoment={sendMoment}
+                  onPatchMoment={patchMoment}
+                  externalCompose={externalCompose}
+                  onClearExternalCompose={() => setExternalCompose(null)}
+                />
+              ) : (
+                <DeferredCardSkeleton height="h-56" />
+              )}
             </div>
 
             {/* 04. Today's Important Activities & Your Day Timeline */}
             <div className="order-2">
               <YourDayTimeline
-                displayName={sessionProfile?.displayName ?? ""}
+                displayName={effectiveProfile?.displayName ?? ""}
                 lang={lang}
                 timezone={tz}
                 doses={doses}
@@ -465,34 +564,46 @@ export function GuardianTodayView() {
           <div className="contents xl:block xl:col-span-4 xl:space-y-5">
             {/* 05. Daily Mood Check-In */}
             <div className="order-3">
-              <DailyMoodCheckIn
-                lang={lang}
-                todayMood={hub?.moodToday ?? null}
-                moodHistory={hub?.moodHistory7d ?? []}
-                familyCircle={hub?.familyCircle ?? []}
-                onSaveMood={saveMood}
-                onTalkToSomeone={() => setCompanionSignal((n) => n + 1)}
-              />
+              {belowFoldReady ? (
+                <DailyMoodCheckIn
+                  lang={lang}
+                  todayMood={hub?.moodToday ?? null}
+                  moodHistory={hub?.moodHistory7d ?? []}
+                  familyCircle={hub?.familyCircle ?? []}
+                  onSaveMood={saveMood}
+                  onTalkToSomeone={() => setCompanionSignal((n) => n + 1)}
+                />
+              ) : (
+                <DeferredCardSkeleton height="h-44" />
+              )}
             </div>
 
             {/* 07. Living Family Garden */}
             <div className="order-5">
-              <FamilyGardenCard
-                lang={lang}
-                nowMs={nowMs}
-                timeOfDay={dayPeriod}
-                garden={hub?.garden ?? null}
-              />
+              {belowFoldReady ? (
+                <FamilyGardenCard
+                  lang={lang}
+                  nowMs={nowMs}
+                  timeOfDay={dayPeriod}
+                  garden={hub?.garden ?? null}
+                />
+              ) : (
+                <DeferredCardSkeleton height="h-56" />
+              )}
             </div>
 
             {/* 09. Daily Fun */}
             <div className="order-7">
-              <DailyFunSection
-                lang={lang}
-                localDate={localDate}
-                completedIds={hub?.dailyFunCompletedIds ?? []}
-                onCompleteFun={completeDailyFun}
-              />
+              {belowFoldReady ? (
+                <DailyFunSection
+                  lang={lang}
+                  localDate={localDate}
+                  completedIds={hub?.dailyFunCompletedIds ?? []}
+                  onCompleteFun={completeDailyFun}
+                />
+              ) : (
+                <DeferredCardSkeleton height="h-44" />
+              )}
             </div>
           </div>
 
@@ -500,49 +611,61 @@ export function GuardianTodayView() {
           <div className="contents xl:block xl:col-span-4 xl:space-y-5">
             {/* 06. Family Circle */}
             <div className="order-4">
-              <FamilyCircleSection
-                lang={lang}
-                members={hub?.familyCircle ?? []}
-                emergencyContacts={emergencyContacts}
-                onStartMoment={(recipientId, type) =>
-                  setExternalCompose({
-                    open: true,
-                    recipientId,
-                    initialType: type,
-                  })
-                }
-                onCallMember={handleCallMember}
-              />
+              {belowFoldReady ? (
+                <FamilyCircleSection
+                  lang={lang}
+                  members={hub?.familyCircle ?? []}
+                  emergencyContacts={emergencyContacts}
+                  onStartMoment={(recipientId, type) =>
+                    setExternalCompose({
+                      open: true,
+                      recipientId,
+                      initialType: type,
+                    })
+                  }
+                  onCallMember={handleCallMember}
+                />
+              ) : (
+                <DeferredCardSkeleton height="h-40" />
+              )}
             </div>
 
             {/* 08. Shongi AI Companion */}
             <div className="order-6">
-              <ShongiCompanionCard
-                lang={lang}
-                weatherSummary={weatherSummary}
-                externalOpenSignal={companionSignal}
-                onOpenMoments={(recipientId) =>
-                  setExternalCompose({
-                    open: true,
-                    recipientId,
-                    initialType: "love",
-                  })
-                }
-              />
+              {belowFoldReady ? (
+                <ShongiCompanionCard
+                  lang={lang}
+                  weatherSummary={weatherSummary}
+                  externalOpenSignal={companionSignal}
+                  onOpenMoments={(recipientId) =>
+                    setExternalCompose({
+                      open: true,
+                      recipientId,
+                      initialType: "love",
+                    })
+                  }
+                />
+              ) : (
+                <DeferredCardSkeleton height="h-44" />
+              )}
             </div>
 
             {/* 10. Today's Memory */}
             <div className="order-8">
-              <TodaysMemoryFrame
-                currentUserId={sessionProfile?.id ?? ""}
-                lang={lang}
-                nowMs={nowMs}
-                memories={hub?.memories ?? []}
-                familyCircle={hub?.familyCircle ?? []}
-                onUploadMemory={uploadMemory}
-                onPatchMemory={patchMemory}
-                onDeleteMemory={removeMemory}
-              />
+              {belowFoldReady ? (
+                <TodaysMemoryFrame
+                  currentUserId={effectiveProfile?.id ?? ""}
+                  lang={lang}
+                  nowMs={nowMs}
+                  memories={hub?.memories ?? []}
+                  familyCircle={hub?.familyCircle ?? []}
+                  onUploadMemory={uploadMemory}
+                  onPatchMemory={patchMemory}
+                  onDeleteMemory={removeMemory}
+                />
+              ) : (
+                <DeferredCardSkeleton height="h-48" />
+              )}
             </div>
 
             {/* Sharing Transparency, Bangla Voice Check-In & Notification Preferences */}
@@ -689,7 +812,7 @@ export function GuardianTodayView() {
         </div>
       </Modal>
 
-      <SosModal open={sosOpen} onClose={() => setSosOpen(false)} />
+      {sosOpen && <SosModal open={sosOpen} onClose={() => setSosOpen(false)} />}
     </AppShell>
   );
 }

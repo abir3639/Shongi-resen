@@ -153,4 +153,35 @@ describe("Phase 8 — caregiver-experience RLS is read-only and least-privilege 
     expect(await asUser(DAUGHTER, () => count("SELECT id FROM public.family_expenses"))).toBe(0);
     expect(await asUser(MA, () => count("SELECT id FROM public.family_expenses"))).toBe(1);
   });
+
+  it("blocks all direct PostgREST access to health_vault_upload_intents", async () => {
+    await db.query(
+      `INSERT INTO public.health_vault_upload_intents (
+        guardian_id, uploaded_by, storage_provider, storage_bucket,
+        storage_object_path, expected_mime_type, expected_size_bytes, expires_at_utc
+      ) VALUES ($1, $2, 'supabase_storage', 'health-vault', 'ma/test/intent.pdf', 'application/pdf', 1024, now() + interval '10 minutes')`,
+      [MA, DAUGHTER]
+    );
+    expect(
+      await asUser(DAUGHTER, () =>
+        count("SELECT id FROM public.health_vault_upload_intents")
+      )
+    ).toBe(0);
+    expect(
+      await asUser(MA, () =>
+        count("SELECT id FROM public.health_vault_upload_intents")
+      )
+    ).toBe(0);
+    await expect(
+      asUser(DAUGHTER, () =>
+        db.query(
+          `INSERT INTO public.health_vault_upload_intents (
+            guardian_id, uploaded_by, storage_provider, storage_bucket,
+            storage_object_path, expected_mime_type, expected_size_bytes, expires_at_utc
+          ) VALUES ($1, $2, 'supabase_storage', 'health-vault', 'ma/test/bad.pdf', 'application/pdf', 1024, now() + interval '10 minutes')`,
+          [MA, DAUGHTER]
+        )
+      )
+    ).rejects.toThrow(/row-level security/i);
+  });
 });

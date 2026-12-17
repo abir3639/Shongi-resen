@@ -4,8 +4,9 @@ import { requireServerSession } from "@/lib/server/auth";
 import {
   createHealthVaultDocument,
   deleteHealthVaultDocument,
-  getHealthVaultDocumentFile,
+  getHealthVaultDocumentAccess,
   listHealthVaultDocuments,
+  updateHealthVaultDocumentSharing,
 } from "@/lib/server/caregiver-health-service";
 import { jsonError, jsonOk } from "@/lib/server/http";
 
@@ -28,9 +29,15 @@ const CreateVaultSchema = z.object({
   tags: z.array(z.string().max(40)).max(12).optional(),
   mimeType: z.string().max(80).optional(),
   fileDataUrl: z.string().max(4_400_000).optional(),
+  uploadIntentId: z.string().min(1).max(100).optional(),
   ocrDraft: z.record(z.string(), z.unknown()).nullable().optional(),
   ocrSourceLabel: z.string().max(120).optional(),
   sharedWithCaregivers: z.boolean().optional(),
+});
+
+const PatchVaultSharingSchema = z.object({
+  documentId: z.string().min(1),
+  sharedWithCaregivers: z.boolean(),
 });
 
 export async function GET(request: Request) {
@@ -38,10 +45,13 @@ export async function GET(request: Request) {
   try {
     const user = await requireServerSession();
     const { searchParams } = new URL(request.url);
-    // Phase 8: single-document file fetch (lists return metadata only)
+    // P1-8: single-document short-lived signed URL (metadata lists never carry file blobs)
     const documentId = searchParams.get("id");
     if (documentId) {
-      const file = await getHealthVaultDocumentFile(user, documentId);
+      const download = searchParams.get("download") === "1";
+      const file = await getHealthVaultDocumentAccess(user, documentId, {
+        download,
+      });
       return jsonOk({ file });
     }
     const parentId = searchParams.get("parent");
@@ -64,6 +74,21 @@ export async function POST(request: Request) {
     const body = CreateVaultSchema.parse(await request.json());
     const document = await createHealthVaultDocument(user, body);
     return jsonOk({ document }, 201);
+  } catch (err) {
+    return jsonError(err);
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const user = await requireServerSession();
+    const body = PatchVaultSharingSchema.parse(await request.json());
+    const document = await updateHealthVaultDocumentSharing(
+      user,
+      body.documentId,
+      body.sharedWithCaregivers
+    );
+    return jsonOk({ document });
   } catch (err) {
     return jsonError(err);
   }

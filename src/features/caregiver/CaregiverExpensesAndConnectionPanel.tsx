@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
+import { enqueueCaregiverOfflineAction } from "@/lib/caregiver-offline-queue";
 import type {
   CelebrationKind,
   CurrencyTotalSummary,
@@ -54,8 +55,56 @@ export function CaregiverExpensesAndConnectionPanel({
   parentTz: string;
   lang: AppLanguage;
 }) {
-  const { notify } = useShongi();
+  const { notify, sessionProfile } = useShongi();
   const isBn = lang === "bn";
+
+  function labelToyStatus(s: "idle" | "queued" | "sent" | "failed"): string {
+    if (s === "queued") return isBn ? "অপেক্ষমাণ" : "Queued";
+    if (s === "sent") return isBn ? "পাঠানো হয়েছে" : "Sent";
+    if (s === "failed") return isBn ? "ব্যর্থ" : "Failed";
+    return "";
+  }
+
+  function labelCelebrationKind(kind: CelebrationKind): string {
+    const map: Record<CelebrationKind, { en: string; bn: string }> = {
+      eid: { en: "Eid", bn: "ঈদ" },
+      birthday: { en: "Birthday", bn: "জন্মদিন" },
+      visit: { en: "Family visit", bn: "বাড়িতে আসা" },
+      anniversary: { en: "Anniversary", bn: "বার্ষিকী" },
+      scheduled_greeting: { en: "Scheduled greeting", bn: "নির্ধারিত শুভেচ্ছা" },
+      milestone: { en: "Milestone", bn: "মাইলফলক" },
+    };
+    return isBn ? map[kind]?.bn ?? kind : map[kind]?.en ?? kind;
+  }
+
+  function labelCelebrationStatus(status: FamilyCelebrationRecord["status"]): string {
+    if (status === "scheduled") return isBn ? "নির্ধারিত" : "Scheduled";
+    if (status === "sent") return isBn ? "পাঠানো হয়েছে" : "Sent";
+    if (status === "cancelled") return isBn ? "বাতিল" : "Cancelled";
+    return status;
+  }
+
+  function labelExpenseCategory(cat: ExpenseCategory): string {
+    const map: Record<ExpenseCategory, { en: string; bn: string }> = {
+      medicine: { en: "Medicine", bn: "ওষুধ" },
+      appointments: { en: "Appointments", bn: "ডাক্তার" },
+      diagnostics: { en: "Diagnostics", bn: "পরীক্ষা" },
+      hospital: { en: "Hospital", bn: "হাসপাতাল" },
+      groceries: { en: "Groceries", bn: "বাজার" },
+      care: { en: "Care", bn: "পরিচর্যা" },
+      travel: { en: "Travel", bn: "যাতায়াত" },
+      custom: { en: "Other", bn: "অন্যান্য" },
+    };
+    return isBn ? map[cat]?.bn ?? cat : map[cat]?.en ?? cat;
+  }
+
+  function labelReimbursementStatus(
+    status: "pending" | "reimbursed" | "waived"
+  ): string {
+    if (status === "reimbursed") return isBn ? "পরিশোধিত" : "Reimbursed";
+    if (status === "waived") return isBn ? "মওকুফ" : "Waived";
+    return isBn ? "বাকি" : "Pending";
+  }
 
   // 1. Thinking of you state (with idempotency key for safe retries)
   const [toyNote, setToyNote] = useState("");
@@ -188,12 +237,38 @@ export function CaregiverExpensesAndConnectionPanel({
           : `“Thinking of you” sent to ${parentName}.`
       );
     } catch {
-      setToyStatus("failed");
-      setToyError(
-        isBn
-          ? "নেটওয়ার্ক সমস্যা — পুনরায় পাঠালে ডুপ্লিকেট হবে না।"
-          : "Network error — retrying uses the same idempotency key so it won't duplicate."
-      );
+      if (sessionProfile?.id) {
+        enqueueCaregiverOfflineAction(sessionProfile.id, {
+          idempotencyKey: toyIdempRef.current,
+          kind: "thinking_of_you",
+          endpoint: "/api/caregiver/thinking-of-you",
+          method: "POST",
+          body: {
+            guardianId: parentId,
+            noteEn: toyNote.trim() || undefined,
+            noteBn: toyNote.trim() || undefined,
+          },
+          label: isBn
+            ? `${parentName}-এর জন্য ভালোবাসার বার্তা`
+            : `“Thinking of you” for ${parentName}`,
+        });
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("shongi:caregiver-queue-updated"));
+        }
+        setToyStatus("queued");
+        setToyError(
+          isBn
+            ? "ইন্টারনেট সংযোগ নেই — বার্তাটি অফলাইন কিউতে রাখা হয়েছে, সংযোগ ফিরলে সিঙ্ক করা যাবে।"
+            : "Offline — saved to your account offline queue to sync safely once reconnected."
+        );
+      } else {
+        setToyStatus("failed");
+        setToyError(
+          isBn
+            ? "নেটওয়ার্ক সমস্যা — পুনরায় পাঠালে ডুপ্লিকেট হবে না।"
+            : "Network error — retrying uses the same idempotency key so it won't duplicate."
+        );
+      }
     }
   }
 
@@ -473,7 +548,7 @@ export function CaregiverExpensesAndConnectionPanel({
             </h3>
             {toyStatus !== "idle" && (
               <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#F3D9C4] text-[11px] font-bold text-[#C84400]">
-                {toyStatus}
+                {labelToyStatus(toyStatus)}
               </span>
             )}
           </div>
@@ -662,8 +737,10 @@ export function CaregiverExpensesAndConnectionPanel({
                 <div className="space-y-0.5 min-w-0">
                   <p className="font-bold text-sm text-[#191919]">{c.title}</p>
                   <p className="text-[#626262]">
-                    {c.kind} · {c.localDate} ({c.timezone}) ·{" "}
-                    <strong className="text-[#C84400]">{c.status}</strong>
+                    {labelCelebrationKind(c.kind)} · {c.localDate} ({c.timezone}) ·{" "}
+                    <strong className="text-[#C84400]">
+                      {labelCelebrationStatus(c.status)}
+                    </strong>
                   </p>
                   {c.messageText && (
                     <p className="text-[#4D4D4D]">{c.messageText}</p>
@@ -832,7 +909,7 @@ export function CaregiverExpensesAndConnectionPanel({
                           {exp.expenseDate} ·{" "}
                           {exp.category === "custom" && exp.customCategory
                             ? exp.customCategory
-                            : exp.category}{" "}
+                            : labelExpenseCategory(exp.category)}{" "}
                           · {isBn ? "পরিশোধকারী:" : "Paid by:"} {exp.payerName}
                         </p>
                       </div>
@@ -865,7 +942,7 @@ export function CaregiverExpensesAndConnectionPanel({
                             <span>
                               {c.contributorName}:{" "}
                               {formatMinorAmount(c.shareMinor, exp.currency)} (
-                              {c.reimbursementStatus})
+                              {labelReimbursementStatus(c.reimbursementStatus)})
                             </span>
                           </button>
                         ))}

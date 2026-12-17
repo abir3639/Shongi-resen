@@ -2,7 +2,7 @@
 
 **Audit Date**: 2026-12-17  
 **Repository Baseline Audited**: `main` at commit `38f6c7e` (post Phase 1–7 Caregiver delivery)  
-**Environment**: Local Windows checkout (`Next.js 16.5.0` App Router, `React 19.3.1`, `TypeScript`, `Tailwind CSS v4`, isolated local SQLite + embedded `PGlite` PostgreSQL running all 9 Supabase migrations verbatim)  
+**Environment**: Local Windows checkout (`Next.js 16.5.0` App Router, `React 19.3.1`, `TypeScript`, `Tailwind CSS v4`, isolated local SQLite + embedded `PGlite` PostgreSQL running all 10 Supabase migrations verbatim)  
 **Production Safety**: Zero production data touched, zero hosted deployments triggered, all E2E servers pinned to isolated synthetic SQLite files with hosted credentials blanked.
 
 ---
@@ -17,12 +17,12 @@
 
 ### Summary of Findings by Severity
 
-| Severity | Count Found | Fixed & Verified in Phase 8 | Open / Operational Prerequisite |
+| Severity | Count Found | Fixed & Verified in Phase 8 | Remaining Code Open |
 |---|---:|---:|---:|
-| **P0 — Critical release blocker** | 6 | **6** | 0 |
-| **P1 — Major functionality or privacy issue** | 8 | **7** | 1 *(Object Storage migration before high-volume vault usage)* |
-| **P2 — Usability or reliability problem** | 8 | **8** | 0 |
-| **P3 — Minor visual or maintainability improvement** | 6 | **2** | 4 *(non-blocking polish/maintenance)* |
+| **P0 — Critical release blocker** | 6 | **6** *(Commit 1: `01391dd`)* | 0 |
+| **P1 — Major functionality or privacy issue** | 8 | **8** *(7 in Commit 1 + `P1-8` Private Health Vault Storage in Commit 2)* | 0 |
+| **P2 — Usability or reliability problem** | 8 | **8** *(Commit 1: `01391dd`)* | 0 |
+| **P3 — Minor visual or maintainability improvement** | 6 | **6** *(2 in Commit 1 + `P3-3`..`P3-6` in Commit 2)* | 0 |
 
 ---
 
@@ -163,14 +163,14 @@
 - **Implementation status**: **Fixed** in `src/lib/server/caregiver-expenses-service.ts`.
 - **Verification result**: **Verified** in `tests/production-readiness-regressions.test.ts`.
 
-#### P1-8 (Open Architectural Limit for Scale): Base64 Database Storage for Media Uploads
-- **Affected feature**: Health Vault attachments, avatars, voice reminders, memory photos, and expense receipts.
-- **Evidence**: Stored as base64 `TEXT` columns in Postgres/SQLite rather than object storage.
-- **Root cause**: Intentional dual-backend local SQLite + hosted Postgres design without requiring external bucket provisioning during initial setup.
-- **User impact**: Safe and functional for a **controlled family beta** (now bounded to 3 MB per vault file and metadata-only list queries so serverless payloads never overflow), but storing hundreds of multi-megabyte PDFs/photos in Postgres `TEXT` columns will bloat database size and backup times at public scale.
-- **Recommended correction**: Before expanding from controlled family beta to general public release, move binary attachments to a private Supabase Storage bucket with short-lived server-minted signed URLs while keeping metadata and permission checks in Postgres.
-- **Implementation status**: **Mitigated for beta** (metadata-only list queries + 3 MB cap enforced); **Open for post-beta scale**.
-- **Verification result**: List payload decoupling verified in `production-readiness-regressions.test.ts`.
+#### P1-8: Health Vault Private Storage Migration & Resumable Legacy Migration
+- **Affected feature**: Private Health Vault attachments (`/api/caregiver/vault`, `/api/caregiver/vault/upload-intent`, `/api/caregiver/vault/blob`, `CaregiverHealthTab.tsx`, `ParentVaultPrivacyCard` on `/connect`, `scripts/migrate-health-vault-storage.mjs`).
+- **Evidence**: Previously stored multi-megabyte PDFs and images as base64 `TEXT` columns in `health_vault_documents.file_data_url`, risking database bloat and serverless payload limits.
+- **Root cause**: Initial dual-backend design stored inline base64 strings directly inside SQLite/Postgres rows.
+- **User impact**: Multi-megabyte uploads could degrade database backup/restore performance and lacked direct binary progress/retry uploads or short-lived signed download URLs.
+- **Recommended correction**: Migrate Health Vault attachments to private object storage (`health-vault` bucket, `public = false`, `10 MB` limit, MIME + magic-byte validation, single-use upload intents, 90-second server-minted signed URLs that re-verify live grants & parent sharing on every access, parent-controlled privacy toggle on `/connect`, real XHR upload progress/cancel/retry, metadata-only list queries, backward compatibility for existing inline base64 rows, safe 3-stage resumable migration that preserves `file_data_url` until cryptographic SHA-256 verification completes, and hourly orphan/stale-intent cleanup).
+- **Implementation status**: **Fixed & Verified** in `supabase/migrations/20261217000500_health_vault_storage_migration.sql`, `src/lib/server/vault-storage.ts`, `src/lib/server/caregiver-health-service.ts`, `src/app/api/caregiver/vault/{route,upload-intent/route,blob/route}.ts`, `src/app/api/cron/check-overdue/route.ts`, `src/features/caregiver/CaregiverHealthTab.tsx`, `src/features/connect/DoctorVisitShareRequests.tsx`, `src/features/connect/ConnectView.tsx`, and `scripts/migrate-health-vault-storage.mjs`. Local dev/test uses isolated private disk storage (`.shongi-local/vault-storage`, outside `public/`) while hosted deployments automatically use private Supabase Storage (`SUPABASE_SERVICE_ROLE_KEY` + `SHONGI_VAULT_BUCKET=health-vault`). *(Note: non-vault small thumbnails/avatars/voice clips remain inline for beta and can reuse the same adapter pattern in future phases.)*
+- **Verification result**: **Verified** across `tests/health-vault-storage.test.ts` (SQLite + `PGlite` Postgres + mocked Supabase Storage adapter contract), `tests/postgres-rls-caregiver.test.ts` (confirming `health_vault_upload_intents` blocks all direct PostgREST access), and live browser E2E (`production-audit.spec.mjs`: Caregiver uploads PDF -> metadata-only list has zero inline blob -> 90s signed URL streams `%PDF-1.4` -> Parent toggles `"Make private"` on `/connect` -> active signed URL immediately returns `403` -> authorized delete removes stored object). Live hosted Supabase Storage round-trip remains a hosted staging checklist item (see Section 8).
 
 ---
 
@@ -256,10 +256,10 @@
 |---|---|---|---|---|---|
 | **P3-1** | Language switch accessibility & Arabic comma in Bengali share card | `CaregiverShell.tsx:180,224` lacked `aria-label` on `EN / বাংলা` button; `DoctorVisitShareRequests.tsx:139` used `،` (`U+060C`) instead of `,` | Screen readers read `"EN"` without context; slightly unusual comma glyph in BN | Add bilingual `aria-label` and standard `, ` separator | **Fixed & Verified** |
 | **P3-2** | Bengali numeral consistency on Caregiver Overview medicine counter & mobile Alerts badge | `CaregiverDashboard.tsx:822` and `CaregiverShell.tsx:299` rendered ASCII digits in Bengali mode | Mixed ASCII/Bengali numerals (`0/1` next to Bengali time) | Convert via `toBanglaDigits` (`ওষুধ ০/১`, badge `৪`/`৫`) | **Fixed & Verified** (confirmed in `caregiver-overview-768-bn.png`) |
-| **P3-3** | Ultra-narrow `320px` Bengali truncation on 1 bottom-nav label & Profile settings subtitle | `parent-adda-320-bn.png`: `আজকের দিন` truncates to `আজকের ...` at `320px` (`360px`+ shows full `আজকের দিন`); `CaregiverProfileView` settings subtitles use single-line `truncate` on mobile | Cosmetic ellipsis on `320px` phones only (zero horizontal overflow; icons and tap targets remain ≥48px) | Allow 2-line wrap (`line-clamp-2`) on Profile settings subtitles and `আজকের` short label below `340px` | **Open (non-blocking cosmetic)** |
-| **P3-4** | Dead legacy tab components & unused client offline-queue helper | `CaregiverAlertsTab` and `CaregiverProfileTab` in `CaregiverTabsSecondary.tsx` were superseded by `CaregiverAlertsView` / `CaregiverProfileView`; `enqueueCaregiverOfflineAction` in `caregiver-offline-queue.ts` is tested in unit tests (`store.tsx` handles actual `pendingWrites` persistence) | Maintainability only; now dynamically imported so zero impact on Overview bundle | Prune superseded exports in a future cleanup commit | **Open (maintainability)** |
-| **P3-5** | Static JPEGs in `public/` (`475 KB`–`749 KB`) & 5 Google Font families in `src/app/layout.tsx` | 12 marketing/illustration JPEGs in `public/` exceed `450 KB` (`public/` totals `7.7 MB`); `layout.tsx` preloads 5 font families | Slower cold cache on first marketing visit over 3G (signed-in Parent Today loads in `14.1s` on throttled 500 Kbps / 400ms RTT slow-3G) | Recompress static `public/*.jpg` assets to WebP/AVIF (<150 KB) and set `preload: false` on secondary Bengali display faces | **Open (non-blocking perf polish)** |
-| **P3-6** | Remaining secondary English status tokens & `medicines-osudh-chokh.test.ts` optional live MedEx fetch | Minor internal badges (e.g. celebration `kind`/`status` in `CaregiverExpensesAndConnectionPanel.tsx:601`, raw English server error messages); `medicines-osudh-chokh.test.ts:607` makes a best-effort live MedEx lookup with offline fallback | Minor mixed-language chips in secondary cards; deterministic offline fallback in test | Map secondary enum chips through `i18n.ts` and mock MedEx HTTP fetch in unit tests | **Open (minor polish)** |
+| **P3-3** | Ultra-narrow `320px` Bengali truncation on 1 bottom-nav label & Profile settings subtitle | `parent-adda-320-bn.png`: `আজকের দিন` truncated to `আজকের ...` at `320px`; `CaregiverProfileView` settings subtitles used single-line `truncate` on mobile | Cosmetic ellipsis on `320px` phones | Tightened mobile bottom-nav gap/font fluid clamp (`clamp(9.5px,2.75vw,12px)`) in `AppShell.tsx` and switched Profile settings subtitles to `line-clamp-2` in `CaregiverProfileView.tsx` | **Fixed & Verified** (browser assertion `all 5 labels unclipped` at `320px` BN + visual inspection of `parent-parent-320-bn.png`) |
+| **P3-4** | Dead legacy tab components & unused client offline-queue helper | `CaregiverAlertsTab`, `CaregiverFamilyTab`, and `CaregiverProfileTab` in `CaregiverTabsSecondary.tsx` had zero imports; `enqueueCaregiverOfflineAction` was only called in unit tests | Dead code & unhooked offline retry banner | Removed dead tab exports from `CaregiverTabsSecondary.tsx` (retaining `CaregiverActivityTab`), wired `enqueueCaregiverOfflineAction` on offline `"Thinking of you"` send in `CaregiverExpensesAndConnectionPanel.tsx`, and added live queue sync listeners in `CaregiverInsightsPanel.tsx` | **Fixed & Verified** (`lint`, `typecheck`, `caregiver-phase6.test.ts`, and production build clean) |
+| **P3-5** | Oversized static JPEGs in `public/images/` (`7.33 MB`) & eager Google Font preloads in `src/app/layout.tsx` | 12 JPEGs (`475 KB`–`749 KB`, including `med-strip-bp.jpg` at `642.5 KB` on Parent Today) + 5 preloaded Google Font families competed with hydration JS on slow 3G | Slow cold load over 3G (`14.07s` baseline on Parent Today) | Recompressed all 12 JPEGs with progressive MozJPEG via `sharp` (`7,333 KB` -> `684.5 KB`, `-90.7%`; `med-strip-bp.jpg` `642.5 KB` -> `34.7 KB`) and set `preload: false` with `display: "swap"` on font faces in `src/app/layout.tsx` | **Fixed & Verified** (visually inspected sharp image quality + verified `-43.3%` transfer & `-82.4%` visual slow-3G improvement on Parent Today) |
+| **P3-6** | Remaining secondary English status tokens & `medicines-osudh-chokh.test.ts` live MedEx fetch | Secondary status badges (`toyStatus`, celebration `kind`/`status`, expense `category`/`reimbursementStatus`, dose inspection `derivedState`/`confirmedSource`, `preset`, `TEST MODE`, SOS log notes) showed English tokens in BN mode; unit test queried live `medex.com.bd` | Minor mixed-language chips in secondary cards; external network dependency in unit tests | Localized all remaining secondary status chips/notes across `CaregiverExpensesAndConnectionPanel.tsx`, `CaregiverDashboard.tsx`, `CaregiverAlertsView.tsx`, and `CaregiverSosPanel.tsx`; mocked `globalThis.fetch` deterministically in `tests/medicines-osudh-chokh.test.ts` (testing both live HTML parsing and offline curated fallback) | **Fixed & Verified** (`medicines-osudh-chokh.test.ts` 5/5 deterministic with zero network calls) |
 
 ---
 
@@ -274,7 +274,8 @@
 6. `20261217000100_living_veranda_adda_schema.sql` — `adda_preferences`, `family_letters`, `memory_albums`, `ludo_rooms`, `courtyard_game_progress`, `companion_memories`.
 7. `20261217000200_caregiver_experience_p1_p3_schema.sql` — Additive Caregiver profile/grant columns, `caregiver_availability`, `sos_coordination_events`, `care_tasks`, `care_task_events`, `caregiver_coverage_requests`, `family_coordination_notes`, `caregiver_feedback`.
 8. `20261217000300_caregiver_experience_p4_p7_schema.sql` — `doctor_appointments`, `doctor_visit_shares`, `health_vault_documents`, `family_celebrations`, `family_expenses`, `family_expense_contributions`, `caregiver_ai_cache`, `consented_analytics_events`, `family_entitlements`.
-9. **[NEW Phase 8]** [20261217000400_production_readiness_fixes.sql](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/supabase/migrations/20261217000400_production_readiness_fixes.sql) — Widens `notifications_category_check`, adds `profiles.deleted_at` tombstone column, defines `private.has_guardian_grant_ext`, and hardens Phase 1–7 RLS policies to least-privilege read-only PostgREST access.
+9. **[Phase 8 Commit 1]** [20261217000400_production_readiness_fixes.sql](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/supabase/migrations/20261217000400_production_readiness_fixes.sql) — Widens `notifications_category_check`, adds `profiles.deleted_at` tombstone column, defines `private.has_guardian_grant_ext`, and hardens Phase 1–7 RLS policies to least-privilege read-only PostgREST access.
+10. **[Phase 8 Commit 2]** [20261217000500_health_vault_storage_migration.sql](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/supabase/migrations/20261217000500_health_vault_storage_migration.sql) — Adds private object-storage metadata & verification columns on `health_vault_documents`, creates RLS-locked `health_vault_upload_intents` (zero public PostgREST access), and provisions private Supabase Storage bucket `'health-vault'` (`public = false`, `10 MB` limit, allowed MIME types).
 
 ---
 
@@ -289,7 +290,7 @@ All 9 scenarios were executed using isolated synthetic test accounts in headless
 | **3. Multiple siblings caring for one parent** | `Farhana` (London) + `Rafi` (Dhaka) + `Kamal` (`local_helper`): `মা` triggers SOS; `Farhana` taps `"I’m responding"`; `Rafi` views live SOS banner and attempts competing claim; tasks claimed concurrently | **PASS** — `Rafi` sees `Lead responder: Farhana` + `Take over (Handover)` live without reload ([sos-sibling-sees-leader-1440.png](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/docs/screenshots/production-audit/sos-sibling-sees-leader-1440.png)); competing responder claim & competing task accept return `409`; `local_helper` sees zero unassigned tasks, zero vault docs, zero pre-join notes. |
 | **4. One caregiver managing multiple parents** | `Farhana` linked to `মা` (`Chowdhury Bari`, meals shared) and `Baba` (`Sylhet Home`, meals private) | **PASS** — Multi-household switcher (`All Parents / Baba / মা`), independent nicknames (`"মীম"` vs `"Farhana"`), single-parent Health tab isolation, zero meal leakage for `Baba` in Overview, Health, Insights, or JSON export. |
 | **5. Parent using large text (`A+`) & reduced motion** | Toggled `A+` (`a11y-large-text`) at `360px` BN + `prefers-reduced-motion: reduce` + `200%` effective zoom (`720px`) | **PASS** — `0px` horizontal overflow, `66.5px` primary action height, `0` running infinite animations under reduced motion. |
-| **6. User with unstable internet / offline** | Dropped Chromium network offline on Caregiver Overview, attempted gentle reminder, then restored network online; throttled slow-3G (`500 Kbps`, `400ms` RTT) cold load on Parent Today | **PASS** — Amber offline banner shown ([offline-caregiver-1440.png](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/docs/screenshots/production-audit/offline-caregiver-1440.png)), offline nudge never claims `"Gentle reminder sent"`, reconnecting automatically clears offline state and reopens the single SSE stream; Parent Today usable in `14.07s` on slow-3G. |
+| **6. User with unstable internet / offline** | Dropped Chromium network offline on Caregiver Overview, attempted gentle reminder, then restored network online; throttled slow-3G (`500 Kbps`, `400ms` RTT) cold load on Parent Today with real dose tap confirmation | **PASS** — Amber offline banner shown ([offline-caregiver-1440.png](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/docs/screenshots/production-audit/offline-caregiver-1440.png)), offline nudge never claims `"Gentle reminder sent"`, reconnecting automatically clears offline state and reopens the single SSE stream; Parent Today shows due medicine in **`2.47s`** and completes a live hydrated `"খেয়েছি"` dose confirmation in **`8.77s`** on slow-3G. |
 | **7. User denying microphone permission** | Overrode `navigator.mediaDevices.getUserMedia` to reject with `NotAllowedError` and clicked `"Start recording"` on Family tab | **PASS** — Displays clear non-crashing message (`"Microphone permission was denied."` / `"মাইক্রোফোন অনুমতি পাওয়া যায়নি।"`) while keeping text reminders active ([mic-denied-family-1440.png](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/docs/screenshots/production-audit/mic-denied-family-1440.png)). |
 | **8. User denying / lacking notification permission** | Clicked `"Enable browser push"` with denied/unconfigured push environment | **PASS** — Never claims `"Browser push enabled"`; clearly explains fallback to active in-app inbox & live updates. |
 | **9. Family member losing previously granted access** | `মা` revokes `Rafi`'s grant mid-session while `Rafi` has Caregiver Health open | **PASS** — `Rafi`'s open screen clears `Metformin XR` live **without reload** and stays cleared after reload (`403` on `/api/caregiver/health-summary`, [revoked-sibling-health-1440.png](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/docs/screenshots/production-audit/revoked-sibling-health-1440.png)); Insights cache invalidates via `grant_version_stamp`; revoked uploader blocked from deleting vault files. |
@@ -298,19 +299,23 @@ All 9 scenarios were executed using isolated synthetic test accounts in headless
 
 ## 6. Performance & Responsive Design Measurements
 
-### Before vs. After Phase 8 Optimization (Production Build `next start`)
+### Before vs. After Phase 8 Optimization (Production Build `next start`, Identical Playwright CDP Conditions)
 
-| Metric | Before Phase 8 (`task-3689`) | After Phase 8 (`task-3976`) | Improvement |
-|---|---:|---:|---|
-| **Concurrent SSE `/api/realtime/stream` connections (Caregiver Overview, 2 parents)** | `4` streams | **`1` stream** | **-75% open connections** (eliminates HTTP/1.1 connection starvation) |
-| **Concurrent SSE streams (Parent Today)** | `2` streams | **`1` stream** | **-50% open connections** |
-| **Idle server DB realtime polls per open Caregiver tab** | `~4.0` queries/sec | **`0.5` queries/sec** | **-87.5% idle DB load** |
-| **Caregiver Overview initial transfer (`1440px`)** | `868 KB` | **`802 KB`** | **-66 KB (-7.6%)** via dynamic tab code-splitting |
-| **Caregiver Overview `domContentLoaded` / `load` (`1440px`)** | `140 ms` / `324 ms` | **`120 ms` / `291 ms`** | **-14% DCL / -10% load** |
-| **Parent Today `domContentLoaded` / `load` (`360px`)** | `107 ms` / `197 ms` | **`87 ms` / `183 ms`** | **-19% DCL / -7% load** |
-| **Parent Today API requests on mount** | `4` requests | **`3` requests** | Eliminated cascading hub refetch |
-| **`getCaregiverOverviewPayload` DB query pattern (`?parent=` selected, 2 linked parents)** | `~24` sequential queries | **`1` batch + `2` parallel waves (`~10` queries)** | **>55% fewer queries, parallelized** |
-| **Slow-3G (`500 Kbps`, `400ms` RTT) time to interactive dose button (`360px`)** | `14,563 ms` | **`14,071 ms`** | **-492 ms** |
+| Metric | Baseline (`38f6c7e`) | After Commit 1 (`01391dd`) | Final Phase 8 (Commit 2) | Total Improvement |
+|---|---:|---:|---:|---|
+| **Concurrent SSE `/api/realtime/stream` streams (Caregiver Overview)** | `4` streams | `1` stream | **`1` stream** | **-75% open connections** |
+| **Concurrent SSE streams (Parent Today)** | `2` streams | `1` stream | **`1` stream** | **-50% open connections** |
+| **Idle server DB realtime polls per open Caregiver tab** | `~4.0` q/s | `0.5` q/s | **`0.5` q/s** | **-87.5% idle DB load** |
+| **Caregiver Overview initial transfer (`1440px`)** | `868 KB` | `802 KB` | **`403 KB`** | **-465 KB (-53.6%)** |
+| **Caregiver Overview `domContentLoaded` / `load` (`1440px`)** | `140 ms` / `324 ms` | `120 ms` / `291 ms` | **`83 ms` / `217 ms`** | **-41% DCL / -33% load** |
+| **Parent Today initial API requests on mount (`360px`)** | `4` requests | `3` requests | **`2` requests** | **-50%** (eliminated cold `/api/auth/me` + `/api/guardian/today` waterfall via SSR props) |
+| **Static `public/images/*.jpg` total footprint (12 assets)** | `7,333 KB` | `7,333 KB` | **`684.5 KB`** | **-90.7%** (`med-strip-bp.jpg`: `642.5 KB` -> `34.7 KB`) |
+| **Slow-3G (`500 Kbps`, `400ms` RTT) transfer size on Parent Today (`360px`)** | `~800 KB` | `800 KB` | **`454 KB`** | **-346 KB (-43.3%)** |
+| **Slow-3G Parent Today `domContentLoaded` / `load` (`360px`)** | `3,520 ms` / `14,560 ms` | `3,438 ms` / `14,029 ms` | **`2,421 ms` / `8,532 ms`** | **-31% DCL / -41% load** |
+| **Slow-3G time to visible due medicine button (`360px`)** | `14,563 ms` | `14,071 ms` | **`2,470 ms`** | **-11.6s (-82.4% vs Commit 1)** |
+| **Slow-3G true hydrated interactive dose confirmation (`click` -> server `200`)** | `>14,563 ms` | `>14,071 ms` | **`8,766 ms`** | **-5.3s+ (-37.7%) end-to-end including 400ms RTT write** |
+
+*What eliminated the 14.07s slow-3G bottleneck:* (1) Direct dynamic SSR (`export const instant = false`) on `src/app/parent/page.tsx` streaming `initialProfile` + `initialGuardianData` and seeding `ShongiProvider` on mount without a client `/api/auth/me` -> `/api/guardian/today` waterfall (plus `/api/auth/me?include=initial` single-RTT bootstrap for all other routes); (2) `next/dynamic(..., { ssr: false })` + post-hydration mounting for the 7 below-the-fold Today widgets and modals (`SosModal`, `DailyVoiceCheckInPanel`, `FamilyMomentsCard`, `DailyMoodCheckIn`, `FamilyGardenCard`, `DailyFunSection`, `FamilyCircleSection`, `ShongiCompanionCard`, `TodaysMemoryFrame`) so `TodayGreeting` + `YourDayTimeline` (`"খেয়েছি"` button) hydrate first; (3) removing blocking `<link rel="preload" as="font">` contention in `src/app/layout.tsx` while keeping `display: "swap"`; (4) compressing `med-strip-bp.jpg` (`642.5 KB` -> `34.7 KB`); and (5) deferring Service Worker registration until after `window.load` (`+1200ms`) and secondary `/api/today/hub` fetches by `250ms`. Medicine confirmation reliability (optimistic state, offline queue, atomic server confirmation, and Undo) remains completely unchanged.
 
 ### Responsive Matrix Verification (`320px`, `360px`, `390px`, `430px`, `768px`, `1024px`, `1440px` × EN & BN)
 - **Pages tested (`11` routes/tabs × `7` widths × `2` languages = `154` combinations)**:
@@ -329,30 +334,32 @@ All required commands were executed cleanly against the final codebase:
 |---|---|---|
 | `npm run lint` | **PASS** (`0` errors, `0` warnings) | Strict ESLint 10 + React 19 hooks purity & set-state-in-effect rules |
 | `npm run typecheck` | **PASS** (`0` errors) | Full TypeScript strict check across `src/` and `tests/` |
-| `npm test` | **PASS** (**`17/17` files, `50/50` tests**) | Expanded from `15` files / `35` tests -> **`17` files / `50` tests**: Phases 1–7 now run on **both SQLite and `PGlite` Postgres**, plus new [postgres-rls-caregiver.test.ts](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/tests/postgres-rls-caregiver.test.ts) (`4` PostgREST RLS tests) and [production-readiness-regressions.test.ts](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/tests/production-readiness-regressions.test.ts) (`4` dual-backend security/parity tests) |
-| `npm run build` | **PASS** (`109/109` routes, `0` warnings) | Production Next.js 16.5.0 Turbopack build |
+| `npm test` | **PASS** (**`18/18` files, `53/53` tests**) | Expanded from `15` files / `35` tests -> **`18` files / `53` tests**: Phases 1–7 run on **both SQLite and `PGlite` Postgres**, plus [health-vault-storage.test.ts](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/tests/health-vault-storage.test.ts) (`2` dual-backend private storage & 3-stage migration suites), [postgres-rls-caregiver.test.ts](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/tests/postgres-rls-caregiver.test.ts) (`5` PostgREST RLS tests including `health_vault_upload_intents`), [production-readiness-regressions.test.ts](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/tests/production-readiness-regressions.test.ts) (`4` dual-backend security/parity tests), and deterministic mocked MedEx parsing in `medicines-osudh-chokh.test.ts` |
+| `npm run build` | **PASS** (`111/111` routes, `0` warnings) | Production Next.js 16.5.0 Turbopack build (`ƒ /parent` direct dynamic SSR, zero Turbopack tracing warnings) |
 | `npm run test:e2e` | **PASS** (`family-care.spec.mjs`) | Real HTTP + 2-context Chromium E2E: `401`/`403` role guards, invite replay rejection, live cross-tab dose & SOS sync, offline queue flush |
 | `node tests/e2e/caregiver-7phase.spec.mjs` | **PASS** | 6-account 2-household cross-role E2E, `local_helper` isolation, Bengali PDF bytes, mid-session meal revocation, Parent 5-tab regression |
-| `node tests/e2e/production-audit.spec.mjs --matrix` | **PASS** (**`32/32` checks + `154` responsive checks**) | Modal focus retention, IDOR/cross-family `403`/`400` probes, parent doctor-visit share approval -> PDF delivery, offline recovery, mic/push denial, `A+` large text, reduced motion, slow-3G, account deletion preservation |
+| `node tests/e2e/production-audit.spec.mjs --matrix` | **PASS** (**`37/37` checks + `154` responsive checks**) | Modal focus retention, IDOR/cross-family `403`/`400` probes, parent doctor-visit share approval -> PDF delivery, Health Vault private storage upload + signed URL + immediate `403` parent cutoff + deletion, `320px` BN bottom-nav non-truncation, offline recovery, mic/push denial, `A+` large text, reduced motion, true hydrated slow-3G dose confirmation, account deletion preservation |
 
 ---
 
-## 8. Honest Beta Readiness Assessment
+## 8. Honest Beta Readiness Assessment & Clear Separation of Remaining Prerequisites
 
-### Verdict: **READY FOR A CONTROLLED FAMILY BETA** *(after completing 4 hosted deployment checklist items)*
+### Verdict: **READY FOR A CONTROLLED FAMILY BETA** *(all 28 code findings resolved; hosted setup & physical-device checks below are required before onboarding real families)*
 
-Before Phase 8, Shongi was **not** ready for beta: typing in any caregiver modal lost focus after each character (`P0-1`), creating tasks/appointments or reconciling pill counts crashed on PostgreSQL due to `CHECK` constraint mismatches (`P0-2`, `P0-3`), deleting a caregiver account erased shared family records (`P0-4`), clinician share links could never be approved by parents (`P0-5`), tabs opened 4 concurrent SSE streams and failed to recover from offline transitions (`P0-6`), and `/api/caregiver/call-window` + task assignment had cross-family IDOR gaps (`P1-1`, `P1-2`).
+#### A. Completed & Verified in This Codebase (Commits 1 & 2)
+- All **6 P0 blockers**, **8 P1 privacy/storage/functional issues** (including `P1-8` Private Health Vault Storage + safe 3-stage resumable migration), **8 P2 reliability issues**, and **6 P3 polish/maintainability items** (`P3-1` through `P3-6`) are implemented and verified locally across SQLite, embedded PostgreSQL (`PGlite`), and live headless Chromium E2E suites.
+- Parent Today slow-3G usability improved from `14,071 ms` (`800 KB`) to **`2,470 ms` visible / `8,766 ms` true hydrated server-confirmed dose tap (`454 KB`)**.
+- Hosted environment documentation ([`.env.example`](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/.env.example) and [`docs/HOSTED_DEPLOYMENT_RUNBOOK.md`](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/docs/HOSTED_DEPLOYMENT_RUNBOOK.md)) and operator CLI ([`scripts/migrate-health-vault-storage.mjs`](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/scripts/migrate-health-vault-storage.mjs)) are prepared without modifying production infrastructure or exposing secrets.
 
-With all **6 P0 blockers**, **7 P1 privacy/functional issues**, and **8 P2 reliability issues** resolved and verified across SQLite, PostgreSQL (`PGlite`), and live headless Chromium journeys, the application is **ready for a controlled family beta (e.g. 5–25 real families)** once the following hosted environment steps are applied:
+#### B. Hosted Environment Configuration Required Before Beta Traffic *(Not Executed Locally)*
+Follow [`docs/HOSTED_DEPLOYMENT_RUNBOOK.md`](file:///c:/Users/abdul/Documents/New%20folder/Shongi-2/docs/HOSTED_DEPLOYMENT_RUNBOOK.md) step by step on the target staging/beta project:
+1. **Apply Ordered Supabase SQL Migrations**: Apply migrations `20261216000100` through `20261217000500` in order and run the post-migration SQL verification queries (`health-vault` bucket `public = false`, RLS enabled on all public tables, zero public policies on `health_vault_upload_intents`).
+2. **Verify Hosted Private Supabase Storage & Migrate Legacy Rows (If Any)**: Confirm `SUPABASE_SERVICE_ROLE_KEY` and `SHONGI_VAULT_BUCKET=health-vault` are set server-only, test one upload/preview/revoke/delete on staging, and if legacy inline vault attachments exist, run the 3-stage CLI (`--migrate` -> `--verify` -> `--purge-legacy`).
+3. **Configure `CRON_SECRET` & External Scheduler**: Set `CRON_SECRET` on Vercel and configure Supabase `pg_cron` + `pg_net` (or Vercel Pro `vercel.json`) to invoke `GET /api/cron/check-overdue` every 10 minutes with `Authorization: Bearer <CRON_SECRET>`.
+4. **Configure Web Push VAPID Keys & Feature Flags**: Set `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT`, and confirm `NEXT_PUBLIC_SHONGI_BILLING_PREVIEW=false`.
 
-1. **Apply Pending Supabase SQL Migrations (Required before beta traffic)**:
-   Run these three additive migrations in order in the hosted Supabase SQL Editor:
-   - `supabase/migrations/20261217000200_caregiver_experience_p1_p3_schema.sql`
-   - `supabase/migrations/20261217000300_caregiver_experience_p4_p7_schema.sql`
-   - `supabase/migrations/20261217000400_production_readiness_fixes.sql`
-2. **Configure `CRON_SECRET` & External Scheduler (Required for automatic overdue escalations & scheduled Eid/birthday delivery)**:
-   Set `CRON_SECRET` in Vercel environment variables and trigger `GET https://<your-domain>/api/cron/check-overdue` every 5–15 minutes with `Authorization: Bearer <CRON_SECRET>` (via Vercel Cron on Pro, Supabase `pg_cron` + `pg_net`, or an external cron monitor).
-3. **Configure Web Push VAPID Keys (Optional but recommended for background mobile alerts)**:
-   Set `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` on Vercel, then test on one real Android Chrome and one iOS Safari Home-Screen PWA device (could not be verified in local headless Chromium).
-4. **Conduct Moderated Human Usability Sessions & Plan Object Storage Before Public Scale**:
-   Run the 20-minute moderated Parent + Caregiver usability script in `docs/CAREGIVER_IMPLEMENTATION.md` with 3–5 real older Bengali-speaking parents, and migrate Health Vault binary attachments from base64 DB columns to private Supabase Storage (`P1-8`) before opening beyond the controlled beta.
+#### C. Physical-Device & Human Verification Required Before Inviting Real Families *(Cannot Be Verified in Local Headless Chromium)*
+1. **Real Mobile Web Push Delivery**: Verify lock-screen Web Push delivery (confirming zero leaked health text and accurate deep-linking) on at least one physical **Android Chrome** handset and one physical **iOS Safari (16.4+) Home-Screen PWA**.
+2. **Real Low-End Android & Cellular 3G Handset Check**: Confirm smooth touch scrolling, camera/file-picker uploads for Health Vault & Osudh Chokh, microphone permissions for AponKontho, and real cellular latency on a budget Android phone.
+3. **Live Cross-Phone Family Sync Smoke Test**: Confirm real-time dose confirmation, SOS responder claim, and instant consent revocation across two separate physical phones connected to the hosted Supabase project.
+4. **Moderated Older-Adult Usability Sessions**: Complete the 20-minute moderated usability script in `docs/CAREGIVER_IMPLEMENTATION.md` with 3–5 real older Bengali-speaking parents and their adult children before expanding beyond the initial beta cohort.

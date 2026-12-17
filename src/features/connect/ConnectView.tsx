@@ -18,7 +18,10 @@ import type { GuardianSharingGrant } from "@/lib/domain/types";
 import { safeTelHref } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { useShongi } from "@/lib/store";
-import { DoctorVisitShareRequests } from "./DoctorVisitShareRequests";
+import {
+  DoctorVisitShareRequests,
+  ParentVaultPrivacyCard,
+} from "./DoctorVisitShareRequests";
 
 export function ConnectView() {
   const {
@@ -135,7 +138,10 @@ export function ConnectView() {
         </div>
 
         {sessionProfile?.role === "guardian" && (
-          <DoctorVisitShareRequests guardianId={sessionProfile.id} lang={lang} />
+          <>
+            <DoctorVisitShareRequests guardianId={sessionProfile.id} lang={lang} />
+            <ParentVaultPrivacyCard guardianId={sessionProfile.id} lang={lang} />
+          </>
         )}
 
         {/* Per-Caregiver Explicit Approval & Consent Management */}

@@ -1222,7 +1222,34 @@ function initSchema(db: DatabaseSync) {
       is_preview_only INTEGER NOT NULL DEFAULT 1,
       updated_at_utc TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS health_vault_upload_intents (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      uploaded_by TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      storage_provider TEXT NOT NULL,
+      storage_bucket TEXT NOT NULL,
+      storage_object_path TEXT NOT NULL UNIQUE,
+      expected_mime_type TEXT NOT NULL,
+      expected_size_bytes INTEGER NOT NULL,
+      sha256_checksum TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      expires_at_utc TEXT NOT NULL,
+      created_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_health_vault_intents_status_exp
+      ON health_vault_upload_intents(status, expires_at_utc);
   `);
+
+  addColsIfMissing("health_vault_documents", [
+    ["storage_provider", "TEXT NOT NULL DEFAULT 'inline_legacy'"],
+    ["storage_bucket", "TEXT NOT NULL DEFAULT ''"],
+    ["storage_object_path", "TEXT NOT NULL DEFAULT ''"],
+    ["sha256_checksum", "TEXT NOT NULL DEFAULT ''"],
+    ["migrated_at_utc", "TEXT"],
+    ["verified_at_utc", "TEXT"],
+    ["legacy_inline_cleared_at_utc", "TEXT"],
+  ]);
 }
 
 export function getDb(): DatabaseSync {

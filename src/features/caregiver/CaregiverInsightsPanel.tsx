@@ -64,10 +64,17 @@ export function CaregiverInsightsPanel({
   const [shareText, setShareText] = useState("");
 
   useEffect(() => {
-    const tId = setTimeout(() => {
+    const syncQueue = () => {
       setQueued(readAccountOfflineQueue(payload.profile.id));
-    }, 0);
-    return () => clearTimeout(tId);
+    };
+    const tId = setTimeout(syncQueue, 0);
+    window.addEventListener("shongi:caregiver-queue-updated", syncQueue);
+    window.addEventListener("online", syncQueue);
+    return () => {
+      clearTimeout(tId);
+      window.removeEventListener("shongi:caregiver-queue-updated", syncQueue);
+      window.removeEventListener("online", syncQueue);
+    };
   }, [payload.profile.id, payload.serverTimestampUtc]);
 
   async function askInsights(customQuery?: string, explicitParentId?: string) {

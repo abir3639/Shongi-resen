@@ -140,14 +140,16 @@ export function CaregiverHealthTab({
   const [docDate, setDocDate] = useState("");
   const [docProvider, setDocProvider] = useState("");
   const [docNotes, setDocNotes] = useState("");
-  const [docFileDataUrl, setDocFileDataUrl] = useState("");
-  const [docMime, setDocMime] = useState("");
+  const [docFile, setDocFile] = useState<File | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const uploadXhrRef = useRef<XMLHttpRequest | null>(null);
   const [savingDoc, setSavingDoc] = useState(false);
   const [docError, setDocError] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] =
     useState<HealthVaultDocumentRecord | null>(null);
-  // Phase 8: vault lists are metadata-only; the file is loaded when opened
+  // P1-8: vault lists are metadata-only; opening fetches a short-lived signed URL (90s TTL)
   const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const [previewExpiresAt, setPreviewExpiresAt] = useState<string | null>(null);
   const [previewFileError, setPreviewFileError] = useState<string | null>(null);
 
   // Prepare for Doctor Visit modal
@@ -263,6 +265,7 @@ export function CaregiverHealthTab({
   async function openVaultPreview(doc: HealthVaultDocumentRecord) {
     setPreviewDoc(doc);
     setPreviewFile(null);
+    setPreviewExpiresAt(null);
     setPreviewFileError(null);
     if (!doc.hasFile) return;
     try {
@@ -270,8 +273,11 @@ export function CaregiverHealthTab({
         cache: "no-store",
       });
       if (!res.ok) throw new Error(String(res.status));
-      const data = (await res.json()) as { file?: { fileDataUrl: string } };
-      setPreviewFile(data.file?.fileDataUrl || null);
+      const data = (await res.json()) as {
+        file?: { signedUrl?: string; expiresAtUtc?: string; fileDataUrl?: string };
+      };
+      setPreviewFile(data.file?.signedUrl || data.file?.fileDataUrl || null);
+      setPreviewExpiresAt(data.file?.expiresAtUtc ?? null);
     } catch {
       setPreviewFileError(
         isBn ? "ফাইলটি খোলা যায়নি। আবার চেষ্টা করুন।" : "Could not open this file. Please try again."
@@ -349,30 +355,107 @@ export function CaregiverHealthTab({
 
   function handleVaultFilePick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 3_000_000) {
+    if (!file) {
+      setDocFile(null);
+      return;
+    }
+    const allowed = ["image/jpeg", "image/jpg", "image/png", "image/webp", "application/pdf"];
+    if (!allowed.includes((file.type || "").toLowerCase())) {
+      setDocFile(null);
       setDocError(
-        isBn ? "ফাইলের আকার ৩ মেগাবাইটের কম হতে হবে।" : "File must be under 3 MB."
+        isBn
+          ? "শুধুমাত্র JPG, PNG, WEBP বা PDF ফাইল আপলোড করা যাবে।"
+          : "Only JPG, PNG, WEBP, or PDF files are accepted."
       );
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        setDocFileDataUrl(reader.result);
-        setDocMime(file.type || "application/octet-stream");
-        setDocError(null);
-      }
-    };
-    reader.readAsDataURL(file);
+    if (file.size > 10 * 1024 * 1024) {
+      setDocFile(null);
+      setDocError(
+        isBn ? "ফাইলের আকার ১০ মেগাবাইটের কম হতে হবে।" : "File must be under 10 MB."
+      );
+      return;
+    }
+    setDocFile(file);
+    setDocError(null);
   }
 
-  async function handleUploadVaultDoc(e: React.FormEvent) {
-    e.preventDefault();
+  function uploadBinaryWithProgress(
+    uploadUrl: string,
+    file: File,
+    mimeType: string
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      uploadXhrRef.current = xhr;
+      xhr.open("PUT", uploadUrl, true);
+      xhr.setRequestHeader("Content-Type", mimeType);
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          setUploadProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        uploadXhrRef.current = null;
+        if (xhr.status >= 200 && xhr.status < 300) {
+          setUploadProgress(100);
+          resolve();
+        } else {
+          reject(new Error(`Upload failed (${xhr.status})`));
+        }
+      };
+      xhr.onerror = () => {
+        uploadXhrRef.current = null;
+        reject(new Error("Network error during upload"));
+      };
+      xhr.onabort = () => {
+        uploadXhrRef.current = null;
+        reject(new Error("Upload cancelled"));
+      };
+      xhr.send(file);
+    });
+  }
+
+  async function handleUploadVaultDoc(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!docTitle.trim()) return;
     setSavingDoc(true);
     setDocError(null);
+    setUploadProgress(docFile ? 5 : null);
     try {
+      let uploadIntentId: string | undefined;
+      let resolvedMime = docFile?.type || "application/octet-stream";
+
+      if (docFile) {
+        const intentRes = await fetch("/api/caregiver/vault/upload-intent", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            guardianId: p.id,
+            mimeType: docFile.type || "application/octet-stream",
+            fileSizeBytes: docFile.size,
+          }),
+        });
+        const intentData = (await intentRes.json().catch(() => ({}))) as {
+          error?: string;
+          intent?: { intentId: string; uploadUrl: string; mimeType: string };
+        };
+        if (!intentRes.ok || !intentData.intent) {
+          setDocError(
+            intentData.error ||
+              (isBn ? "আপলোড অনুমোদন নেওয়া যায়নি।" : "Could not authorize file upload.")
+          );
+          return;
+        }
+        resolvedMime = intentData.intent.mimeType;
+        await uploadBinaryWithProgress(
+          intentData.intent.uploadUrl,
+          docFile,
+          resolvedMime
+        );
+        uploadIntentId = intentData.intent.intentId;
+      }
+
       const res = await fetch("/api/caregiver/vault", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -383,24 +466,39 @@ export function CaregiverHealthTab({
           documentDate: docDate || null,
           providerName: docProvider.trim(),
           notes: docNotes.trim(),
-          mimeType: docMime || "application/octet-stream",
-          fileDataUrl: docFileDataUrl,
+          mimeType: resolvedMime,
+          uploadIntentId,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setDocError(data.error || "Could not upload document.");
+        setDocError(
+          data.error ||
+            (isBn ? "নথি সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।" : "Could not save document. Retry safely.")
+        );
         return;
       }
       setVaultOpen(false);
       setDocTitle("");
       setDocProvider("");
       setDocNotes("");
-      setDocFileDataUrl("");
+      setDocFile(null);
+      setUploadProgress(null);
       await loadHealthDetails(p.id);
       notify(isBn ? "নথি নিরাপদ ভল্টে সংরক্ষিত হয়েছে।" : "Document saved to Private Health Vault.");
+    } catch (err) {
+      setDocError(
+        err instanceof Error && err.message === "Upload cancelled"
+          ? isBn
+            ? "আপলোড বাতিল করা হয়েছে।"
+            : "Upload cancelled."
+          : isBn
+            ? "নেটওয়ার্ক সমস্যা — আপনার তথ্য অক্ষত আছে, আবার চেষ্টা করুন।"
+            : "Upload interrupted — your details are kept so you can retry."
+      );
     } finally {
       setSavingDoc(false);
+      setUploadProgress(null);
     }
   }
 
@@ -1287,9 +1385,17 @@ export function CaregiverHealthTab({
           className="space-y-3"
         >
           {docError && (
-            <p role="alert" className="text-xs font-bold text-[#C62828]">
-              {docError}
-            </p>
+            <div role="alert" className="rounded-[12px] bg-[#FDECEC] border border-[#F5C2C2] px-3 py-2 flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-[#9B1C1C]">{docError}</p>
+              <button
+                type="button"
+                disabled={savingDoc}
+                onClick={() => void handleUploadVaultDoc()}
+                className="min-h-8 px-2.5 rounded-[8px] bg-white border border-[#F5C2C2] text-[11px] font-bold text-[#9B1C1C] shrink-0 cursor-pointer"
+              >
+                {isBn ? "আবার চেষ্টা" : "Retry"}
+              </button>
+            </div>
           )}
           <input
             required
@@ -1337,8 +1443,8 @@ export function CaregiverHealthTab({
           <label className="block space-y-1 text-xs">
             <span className="font-bold text-[#191919]">
               {isBn
-                ? "ফাইল বা ক্যামেরা ছবি (JPG, PNG, WEBP, PDF)"
-                : "Attach photo or PDF (JPG, PNG, WEBP, PDF)"}
+                ? "ফাইল বা ক্যামেরা ছবি (JPG, PNG, WEBP, PDF · সর্বোচ্চ ১০ এমবি)"
+                : "Attach photo or PDF (JPG, PNG, WEBP, PDF · max 10 MB)"}
             </span>
             <input
               type="file"
@@ -1346,11 +1452,39 @@ export function CaregiverHealthTab({
               onChange={handleVaultFilePick}
               className="block w-full text-xs"
             />
+            {docFile && (
+              <span className="block text-[11px] text-[#626262]">
+                {docFile.name} ({Math.max(1, Math.round(docFile.size / 1024))} KB)
+              </span>
+            )}
           </label>
+          {uploadProgress !== null && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-bold text-[#C84400]">
+                <span>{isBn ? "ব্যক্তিগত স্টোরেজে আপলোড হচ্ছে…" : "Uploading to private vault…"}</span>
+                <span>{uploadProgress}%</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-valuenow={uploadProgress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                className="h-2 rounded-full bg-[#F4F4F4] overflow-hidden"
+              >
+                <div
+                  className="h-full bg-[#FF5900] transition-all duration-150"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setVaultOpen(false)}
+              onClick={() => {
+                uploadXhrRef.current?.abort();
+                setVaultOpen(false);
+              }}
               className="min-h-11 px-4 rounded-[12px] bg-[#F4F4F4] text-xs font-bold cursor-pointer"
             >
               {isBn ? "বাতিল" : "Cancel"}
@@ -1406,14 +1540,40 @@ export function CaregiverHealthTab({
                 />
               )}
             {previewFile && (
-              <a
-                href={previewFile}
-                download={previewDoc.title}
-                className="min-h-11 px-4 rounded-[12px] bg-[#F4F4F4] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5"
-              >
-                <FileDown className="h-4 w-4 text-[#FF5900]" />
-                <span>{isBn ? "ফাইল ডাউনলোড" : "Download attachment"}</span>
-              </a>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={previewFile}
+                  target="_blank"
+                  rel="noreferrer"
+                  download={previewDoc.title}
+                  className="min-h-11 px-4 rounded-[12px] bg-[#F4F4F4] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5"
+                >
+                  <FileDown className="h-4 w-4 text-[#FF5900]" />
+                  <span>
+                    {previewDoc.mimeType === "application/pdf"
+                      ? isBn
+                        ? "PDF খুলুন / ডাউনলোড"
+                        : "Open / Download PDF"
+                      : isBn
+                        ? "ফাইল ডাউনলোড"
+                        : "Download attachment"}
+                  </span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void openVaultPreview(previewDoc)}
+                  className="min-h-11 px-3 rounded-[12px] bg-white border border-[#EAEAEA] text-xs font-bold text-[#626262] cursor-pointer"
+                >
+                  {isBn ? "নিরাপদ লিংক রিফ্রেশ" : "Refresh secure link"}
+                </button>
+              </div>
+            )}
+            {previewExpiresAt && (
+              <p className="text-[11px] text-[#626262]">
+                {isBn
+                  ? "ব্যক্তিগত অস্থায়ী লিংক (৯০ সেকেন্ডের মধ্যে মেয়াদ শেষ হয়) — অনুমোদন বাতিল হলে অ্যাক্সেস সাথে সাথে বন্ধ হবে।"
+                  : "Short-lived private link (expires in 90s) — access stops immediately if sharing is revoked."}
+              </p>
             )}
           </div>
         )}

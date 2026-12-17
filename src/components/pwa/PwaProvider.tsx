@@ -36,10 +36,21 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     };
     checkInstalled();
 
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker
-        .register("/sw.js", { scope: "/" })
-        .catch(() => undefined);
+    let swTimer: ReturnType<typeof setTimeout> | null = null;
+    const registerSw = () => {
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker
+          .register("/sw.js", { scope: "/" })
+          .catch(() => undefined);
+      }
+    };
+    const onLoadRegister = () => {
+      swTimer = setTimeout(registerSw, 1200);
+    };
+    if (document.readyState === "complete") {
+      onLoadRegister();
+    } else {
+      window.addEventListener("load", onLoadRegister, { once: true });
     }
 
     const handleBeforeInstall = (e: Event) => {
@@ -56,6 +67,8 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener("appinstalled", handleAppInstalled);
 
     return () => {
+      if (swTimer) clearTimeout(swTimer);
+      window.removeEventListener("load", onLoadRegister);
       window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
       window.removeEventListener("appinstalled", handleAppInstalled);
     };

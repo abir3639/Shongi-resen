@@ -1224,7 +1224,9 @@ export function CaregiverDashboard({
             ? inspected.dose.labelSnapshot
             : inspected?.kind === "meal"
               ? dict.guardian.mealSlots[inspected.meal.mealSlot]
-              : "Record"
+              : isBn
+                ? "নথি"
+                : "Record"
         }
       >
         {inspected?.kind === "dose" && (
@@ -1247,7 +1249,29 @@ export function CaregiverDashboard({
               </p>
               <p>
                 <strong>{isBn ? "অবস্থা:" : "State:"}</strong>{" "}
-                {inspected.dose.derivedState}
+                {inspected.dose.derivedState === "confirmed"
+                  ? isBn
+                    ? "নিশ্চিত"
+                    : "Confirmed"
+                  : inspected.dose.derivedState === "overdue"
+                    ? isBn
+                      ? "বিলম্বিত"
+                      : "Overdue"
+                    : inspected.dose.derivedState === "skipped"
+                      ? isBn
+                        ? "বাদ দেওয়া হয়েছে"
+                        : "Skipped"
+                      : inspected.dose.derivedState === "snoozed"
+                        ? isBn
+                          ? "স্থগিত"
+                          : "Snoozed"
+                        : inspected.dose.derivedState === "upcoming"
+                          ? isBn
+                            ? "আসন্ন"
+                            : "Upcoming"
+                          : isBn
+                            ? "অজানা"
+                            : "Unknown"}
               </p>
               {inspected.dose.confirmedAtUtc && (
                 <p>
@@ -1259,7 +1283,15 @@ export function CaregiverDashboard({
                     inspected.tz,
                     lang
                   )}{" "}
-                  ({inspected.dose.confirmedSource || "guardian"})
+                  (
+                  {inspected.dose.confirmedSource === "offline_sync"
+                    ? isBn
+                      ? "অফলাইন সিঙ্ক"
+                      : "offline sync"
+                    : isBn
+                      ? "অভিভাবক"
+                      : inspected.dose.confirmedSource || "guardian"}
+                  )
                 </p>
               )}
               {inspected.corrections.length > 0 && (
@@ -1267,13 +1299,23 @@ export function CaregiverDashboard({
                   <p className="font-bold text-xs text-ink">
                     {isBn ? "সংশোধনের ইতিহাস:" : "Correction history:"}
                   </p>
-                  {inspected.corrections.map((c) => (
-                    <p key={c.id} className="text-xs text-ink-secondary">
-                      {c.previousStatus} → {c.newStatus}
-                      {c.reason ? ` (${c.reason})` : ""} ·{" "}
-                      {formatTimeInTimezone(c.correctedAtUtc, inspected.tz, lang)}
-                    </p>
-                  ))}
+                  {inspected.corrections.map((c) => {
+                    const fmtStatus = (s: string) => {
+                      if (!isBn) return s;
+                      if (s === "taken" || s === "confirmed") return "খাওয়া হয়েছে";
+                      if (s === "skipped") return "বাদ দেওয়া";
+                      if (s === "snoozed") return "স্থগিত";
+                      if (s === "pending" || s === "upcoming") return "অপেক্ষমাণ";
+                      return s;
+                    };
+                    return (
+                      <p key={c.id} className="text-xs text-ink-secondary">
+                        {fmtStatus(c.previousStatus)} → {fmtStatus(c.newStatus)}
+                        {c.reason ? ` (${c.reason})` : ""} ·{" "}
+                        {formatTimeInTimezone(c.correctedAtUtc, inspected.tz, lang)}
+                      </p>
+                    );
+                  })}
                 </div>
               )}
             </div>

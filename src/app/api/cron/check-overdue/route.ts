@@ -1,6 +1,7 @@
 import { dispatchDueCelebrations } from "@/lib/server/caregiver-expenses-service";
 import { jsonError, jsonOk } from "@/lib/server/http";
 import { runOverdueDoseCheck } from "@/lib/server/sos-service";
+import { reconcileVaultStorageOrphans } from "@/lib/server/vault-storage";
 
 /**
  * Scheduled maintenance: overdue-dose follow-ups + due family greetings.
@@ -35,7 +36,19 @@ async function handleCron(request: Request) {
     }
     const summary = await runOverdueDoseCheck();
     const celebrations = await dispatchDueCelebrations();
-    return jsonOk({ ...summary, celebrationsSent: celebrations.sent });
+    const vaultCleanup = await reconcileVaultStorageOrphans({
+      graceWindowMinutes: 60,
+      dryRun: false,
+    }).catch(() => ({
+      expiredIntentsMarked: 0,
+      orphansDeleted: [] as string[],
+    }));
+    return jsonOk({
+      ...summary,
+      celebrationsSent: celebrations.sent,
+      vaultExpiredIntents: vaultCleanup.expiredIntentsMarked,
+      vaultOrphansCleaned: vaultCleanup.orphansDeleted.length,
+    });
   } catch (err) {
     return jsonError(err);
   }

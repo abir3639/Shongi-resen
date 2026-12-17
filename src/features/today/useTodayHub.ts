@@ -90,7 +90,7 @@ export function useTodayHub() {
     let active = true;
     const timer = setTimeout(() => {
       if (active) void refreshHub();
-    }, 0);
+    }, 250);
     return () => {
       active = false;
       clearTimeout(timer);

@@ -69,3 +69,22 @@ export function isSupabaseAuthConfigured(): boolean {
   if (!hasSupabaseCreds) return false;
   return mode === "supabase" || isPostgresConfigured();
 }
+
+/**
+ * Private Supabase Storage bucket name for Health Vault attachments.
+ * Must always be provisioned with `public = false`.
+ */
+export function getHealthVaultBucket(): string {
+  return process.env.SHONGI_VAULT_BUCKET?.trim() || "health-vault";
+}
+
+/**
+ * True when Health Vault attachments should use private Supabase Storage
+ * instead of local private disk storage (`.shongi-local/vault-storage`).
+ */
+export function isSupabaseStorageConfigured(): boolean {
+  const mode = getExplicitMode();
+  if (mode === "sqlite") return false;
+  if (mode === "local" && !process.env.VERCEL) return false;
+  return Boolean(getSupabaseUrl() && getSupabaseServiceRoleKey());
+}

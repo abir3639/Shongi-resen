@@ -76,6 +76,11 @@ interface ShongiContextValue {
   dismissLegacyCandidate: () => void;
   importLegacyCandidate: () => Promise<void>;
   refreshSessionAndData: () => Promise<void>;
+  seedInitialSession: (input: {
+    profile: AuthProfile;
+    guardianData?: GuardianTodayPayload | null;
+    caregiverData?: CaregiverOverviewPayload | null;
+  }) => void;
   signOutReal: () => Promise<void>;
   // Legacy / shared UI state adapter
   state: ShongiStoreState;
@@ -417,6 +422,7 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
   const roleFetchSeqRef = useRef(0);
   const roleFetchAbortRef = useRef<AbortController | null>(null);
   const sseDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seededFromSsrRef = useRef(false);
 
   const fetchRolePayload = useCallback(async (profile: AuthProfile | null) => {
     if (!profile) {
@@ -515,16 +521,55 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
     [fetchRolePayload, persistPendingQueue]
   );
 
+  const seedInitialSession = useCallback(
+    (input: {
+      profile: AuthProfile;
+      guardianData?: GuardianTodayPayload | null;
+      caregiverData?: CaregiverOverviewPayload | null;
+    }) => {
+      seededFromSsrRef.current = true;
+      sessionProfileRef.current = input.profile;
+      setSessionProfile((prev) =>
+        prev?.id === input.profile.id ? prev : input.profile
+      );
+      if (input.guardianData !== undefined) {
+        setGuardianData((prev) => prev ?? input.guardianData ?? null);
+        if (input.guardianData) setCaregiverData(null);
+      }
+      if (input.caregiverData !== undefined) {
+        setCaregiverData((prev) => prev ?? input.caregiverData ?? null);
+        if (input.caregiverData) setGuardianData(null);
+      }
+      loadPendingQueue(input.profile.id);
+      if (input.profile.role === "guardian") {
+        setLegacyCandidate(detectLegacyImportCandidate());
+      } else {
+        setLegacyCandidate(null);
+      }
+      setSyncStatus("synced");
+      setLastSyncedAt((prev) => prev ?? new Date().toISOString());
+      setAuthLoading(false);
+    },
+    [loadPendingQueue]
+  );
+
   const refreshSessionAndData = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/me", { cache: "no-store" });
+      const res = await fetch("/api/auth/me?include=initial", {
+        cache: "no-store",
+      });
       if (!res.ok) {
         setSessionProfile(null);
         setGuardianData(null);
         setCaregiverData(null);
         return;
       }
-      const { profile } = (await res.json()) as { profile: AuthProfile | null };
+      const data = (await res.json()) as {
+        profile: AuthProfile | null;
+        guardianData?: GuardianTodayPayload | null;
+        caregiverData?: CaregiverOverviewPayload | null;
+      };
+      const profile = data.profile ?? null;
       setSessionProfile(profile);
       if (profile) {
         loadPendingQueue(profile.id);
@@ -533,7 +578,19 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
         } else {
           setLegacyCandidate(null);
         }
-        await fetchRolePayload(profile);
+        if (profile.role === "guardian" && data.guardianData) {
+          setGuardianData(data.guardianData);
+          setCaregiverData(null);
+          setSyncStatus("synced");
+          setLastSyncedAt(new Date().toISOString());
+        } else if (profile.role === "caregiver" && data.caregiverData) {
+          setCaregiverData(data.caregiverData);
+          setGuardianData(null);
+          setSyncStatus("synced");
+          setLastSyncedAt(new Date().toISOString());
+        } else {
+          await fetchRolePayload(profile);
+        }
       } else {
         setGuardianData(null);
         setCaregiverData(null);
@@ -549,6 +606,7 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const timer = setTimeout(() => {
+      if (seededFromSsrRef.current) return;
       void refreshSessionAndData();
     }, 0);
     return () => clearTimeout(timer);
@@ -724,6 +782,7 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
     }
+    seededFromSsrRef.current = false;
     setSessionProfile(null);
     setGuardianData(null);
     setCaregiverData(null);
@@ -1426,6 +1485,7 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
       dismissLegacyCandidate,
       importLegacyCandidate,
       refreshSessionAndData,
+      seedInitialSession,
       signOutReal,
       state: adaptedState,
       hydrated,
@@ -1539,6 +1599,7 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
       pushFamilyAlert,
       realtimeConnected,
       refreshSessionAndData,
+      seedInitialSession,
       resolveSos,
       saveBazarToServer,
       saveEmergencyContact,

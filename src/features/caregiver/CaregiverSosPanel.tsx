@@ -221,7 +221,7 @@ export function CaregiverSosPanel({
                     )}
                     {incident.isTest && (
                       <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#C62828] text-[#C62828] text-xs font-extrabold">
-                        TEST MODE
+                        {isBn ? "টেস্ট মোড" : "TEST MODE"}
                       </span>
                     )}
                   </div>
@@ -458,7 +458,7 @@ export function CaregiverSosPanel({
                     void runCoordinate(
                       incident.id,
                       "handover_accepted",
-                      "Taking over response"
+                      isBn ? "দায়িত্ব বুঝে নিচ্ছি" : "Taking over response"
                     )
                   }
                   className="min-h-12 px-4 rounded-2xl bg-[#191919] hover:bg-[#333333] text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -477,7 +477,7 @@ export function CaregiverSosPanel({
                   void runCoordinate(
                     incident.id,
                     "contact_attempt",
-                    "Called parent phone"
+                    isBn ? "অভিভাবকের ফোনে কল করা হয়েছে" : "Called parent phone"
                   )
                 }
                 className="min-h-12 px-3.5 rounded-2xl bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-[#191919] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -493,7 +493,7 @@ export function CaregiverSosPanel({
                   void runCoordinate(
                     incident.id,
                     "confirmed_contact",
-                    "Spoke directly with parent"
+                    isBn ? "অভিভাবকের সাথে সরাসরি কথা হয়েছে" : "Spoke directly with parent"
                   )
                 }
                 className="min-h-12 px-3.5 rounded-2xl bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-[#191919] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
@@ -509,7 +509,9 @@ export function CaregiverSosPanel({
                   void runCoordinate(
                     incident.id,
                     "local_help_requested",
-                    "Asked nearby family/neighbor to check in"
+                    isBn
+                      ? "কাছের পরিবার/প্রতিবেশীকে খোঁজ নিতে বলা হয়েছে"
+                      : "Asked nearby family/neighbor to check in"
                   )
                 }
                 className="min-h-12 px-3.5 rounded-2xl bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-[#191919] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"

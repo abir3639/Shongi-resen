@@ -900,6 +900,41 @@ async function ensurePgBootstrap(
           created_at_utc timestamptz NOT NULL DEFAULT now()
         )
       `);
+      // Phase 8 P1-8: idempotently add Health Vault private storage columns & upload intents if table exists
+      await runRaw(`
+        DO $$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM information_schema.tables
+            WHERE table_schema = 'public' AND table_name = 'health_vault_documents'
+          ) THEN
+            ALTER TABLE public.health_vault_documents
+              ADD COLUMN IF NOT EXISTS storage_provider text NOT NULL DEFAULT 'inline_legacy',
+              ADD COLUMN IF NOT EXISTS storage_bucket text NOT NULL DEFAULT '',
+              ADD COLUMN IF NOT EXISTS storage_object_path text NOT NULL DEFAULT '',
+              ADD COLUMN IF NOT EXISTS sha256_checksum text NOT NULL DEFAULT '',
+              ADD COLUMN IF NOT EXISTS migrated_at_utc timestamptz,
+              ADD COLUMN IF NOT EXISTS verified_at_utc timestamptz,
+              ADD COLUMN IF NOT EXISTS legacy_inline_cleared_at_utc timestamptz;
+          END IF;
+        END $$;
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.health_vault_upload_intents (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          guardian_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          uploaded_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          storage_provider text NOT NULL,
+          storage_bucket text NOT NULL,
+          storage_object_path text NOT NULL UNIQUE,
+          expected_mime_type text NOT NULL,
+          expected_size_bytes integer NOT NULL,
+          sha256_checksum text NOT NULL DEFAULT '',
+          status text NOT NULL DEFAULT 'pending',
+          expires_at_utc timestamptz NOT NULL,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
     })().catch((err) => {
       globalForPg.__shongiPgBootstrapped = undefined;
       throw err;

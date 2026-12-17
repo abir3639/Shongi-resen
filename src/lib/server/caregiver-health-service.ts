@@ -16,6 +16,19 @@ import {
 } from "./db";
 import type { DoctorVisitReportPayload } from "./doctor-visit-pdf";
 import { createAndDispatchNotification } from "./push";
+import {
+  ALLOWED_VAULT_MIMES,
+  VAULT_MAX_FILE_BYTES,
+  VAULT_SIGNED_READ_TTL_SECONDS,
+  VAULT_UPLOAD_INTENT_TTL_SECONDS,
+  type VaultStorageProvider,
+  buildVaultObjectPath,
+  createLocalSignedReadUrl,
+  decodeBase64DataUrl,
+  getVaultStorageAdapter,
+  normalizeVaultMime,
+  validateVaultBinary,
+} from "./vault-storage";
 
 export type VaultDocumentCategory =
   | "prescription"
@@ -63,8 +76,9 @@ export interface HealthVaultDocumentRecord {
   tags: string[];
   mimeType: string;
   fileDataUrl: string;
-  /** True when a file is stored; fetch it with getHealthVaultDocumentFile(). */
+  /** True when a file is stored (private object storage or legacy inline). */
   hasFile?: boolean;
+  storageProvider?: VaultStorageProvider;
   fileSizeBytes: number;
   ocrDraft: Record<string, unknown> | null;
   ocrSourceLabel: string;
@@ -102,13 +116,26 @@ export interface CaregiverHealthGrant {
   roleTemplate: string;
 }
 
-const ALLOWED_VAULT_MIMES = new Set([
-  "image/jpeg",
-  "image/jpg",
-  "image/png",
-  "image/webp",
-  "application/pdf",
-]);
+export interface HealthVaultUploadIntent {
+  intentId: string;
+  uploadUrl: string;
+  method: "PUT";
+  headers?: Record<string, string>;
+  storageProvider: Exclude<VaultStorageProvider, "inline_legacy">;
+  mimeType: string;
+  maxFileBytes: number;
+  expiresAtUtc: string;
+}
+
+export interface HealthVaultDocumentAccess {
+  id: string;
+  title: string;
+  mimeType: string;
+  signedUrl: string;
+  expiresAtUtc: string;
+  storageProvider: VaultStorageProvider;
+  fileSizeBytes: number;
+}
 
 export async function getAuthorizedHealthGrant(
   user: AuthProfile,
@@ -517,8 +544,15 @@ export async function listHealthVaultDocuments(
     return [];
   }
 
+  // P1-8: Select ONLY metadata columns so legacy inline base64 strings never cross the DB wire during listing
   const rows = await dbQueryAll<Record<string, unknown>>(
-    `SELECT * FROM health_vault_documents
+    `SELECT id, pool_id, guardian_id, uploaded_by, title, category, document_date,
+            provider_name, notes, tags_json, mime_type, file_size_bytes,
+            ocr_draft_json, ocr_source_label, shared_with_caregivers,
+            storage_provider, storage_object_path,
+            CASE WHEN file_data_url <> '' THEN 1 ELSE 0 END AS has_legacy_inline,
+            created_at_utc, updated_at_utc
+     FROM health_vault_documents
      WHERE guardian_id = ?
        ${isGuardian ? "" : "AND shared_with_caregivers = TRUE"}
        ${filter?.category && filter.category !== "all" ? "AND category = ?" : ""}
@@ -542,11 +576,9 @@ export async function listHealthVaultDocuments(
       notes: String(r.notes ?? ""),
       tags: parseJsonValue<string[]>(r.tags_json, []),
       mimeType: String(r.mime_type ?? "application/octet-stream"),
-      // Phase 8: lists return metadata only. Base64 files are fetched one at a
-      // time via getHealthVaultDocumentFile() so responses stay under Vercel's
-      // 4.5 MB serverless response limit.
       fileDataUrl: "",
-      hasFile: Boolean(r.file_data_url),
+      hasFile: Boolean(r.storage_object_path || Number(r.has_legacy_inline) === 1),
+      storageProvider: (String(r.storage_provider || "inline_legacy") as VaultStorageProvider),
       fileSizeBytes: Number(r.file_size_bytes ?? 0),
       ocrDraft: parseJsonValue<Record<string, unknown> | null>(
         r.ocr_draft_json,
@@ -565,6 +597,90 @@ export async function listHealthVaultDocuments(
     });
 }
 
+/**
+ * Authorizes a short-lived, single-use binary upload into the private Health
+ * Vault bucket (Supabase Storage in hosted mode, private local disk in dev/test).
+ */
+export async function createHealthVaultUploadIntent(
+  user: AuthProfile,
+  input: {
+    guardianId: string;
+    mimeType: string;
+    fileSizeBytes: number;
+  }
+): Promise<HealthVaultUploadIntent> {
+  const grant = await getAuthorizedHealthGrant(user, input.guardianId);
+  const isGuardian = user.id === input.guardianId && user.role === "guardian";
+  if (!isGuardian && (!grant.shareMedicines || grant.roleTemplate === "local_helper")) {
+    throw new AuthError("Health document upload permission required.", 403);
+  }
+
+  const mime = normalizeVaultMime(input.mimeType);
+  if (!ALLOWED_VAULT_MIMES.has(mime)) {
+    throw new AuthError(
+      "Only JPG, PNG, WEBP, and PDF files are accepted in the Health Vault.",
+      400,
+      "INVALID_VAULT_FILE"
+    );
+  }
+  if (!Number.isFinite(input.fileSizeBytes) || input.fileSizeBytes <= 0) {
+    throw new AuthError("Uploaded file is empty.", 400, "EMPTY_VAULT_FILE");
+  }
+  if (input.fileSizeBytes > VAULT_MAX_FILE_BYTES) {
+    throw new AuthError(
+      "Document exceeds maximum upload size (10 MB).",
+      413,
+      "VAULT_FILE_TOO_LARGE"
+    );
+  }
+
+  const adapter = getVaultStorageAdapter();
+  const intentId = crypto.randomUUID();
+  const objectPath = buildVaultObjectPath(input.guardianId, mime);
+  const now = Date.now();
+  const expiresAtMs = now + VAULT_UPLOAD_INTENT_TTL_SECONDS * 1000;
+  const nowIso = new Date(now).toISOString();
+  const expiresAtUtc = new Date(expiresAtMs).toISOString();
+
+  await dbExecute(
+    `INSERT INTO health_vault_upload_intents (
+      id, guardian_id, uploaded_by, storage_provider, storage_bucket,
+      storage_object_path, expected_mime_type, expected_size_bytes,
+      status, expires_at_utc, created_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+    [
+      intentId,
+      input.guardianId,
+      user.id,
+      adapter.provider,
+      adapter.bucket,
+      objectPath,
+      mime,
+      Math.round(input.fileSizeBytes),
+      expiresAtUtc,
+      nowIso,
+    ]
+  );
+
+  const signed = await adapter.createSignedUploadUrl(
+    objectPath,
+    intentId,
+    user.id,
+    expiresAtMs
+  );
+
+  return {
+    intentId,
+    uploadUrl: signed.uploadUrl,
+    method: signed.method,
+    headers: signed.headers,
+    storageProvider: adapter.provider,
+    mimeType: mime,
+    maxFileBytes: VAULT_MAX_FILE_BYTES,
+    expiresAtUtc,
+  };
+}
+
 export async function createHealthVaultDocument(
   user: AuthProfile,
   input: {
@@ -577,6 +693,7 @@ export async function createHealthVaultDocument(
     tags?: string[];
     mimeType?: string;
     fileDataUrl?: string;
+    uploadIntentId?: string;
     ocrDraft?: Record<string, unknown> | null;
     ocrSourceLabel?: string;
     sharedWithCaregivers?: boolean;
@@ -591,40 +708,104 @@ export async function createHealthVaultDocument(
   const cleanTitle = input.title.trim();
   if (!cleanTitle) throw new AuthError("Document title is required.", 400);
 
-  const fileDataUrl = (input.fileDataUrl ?? "").trim();
+  const adapter = getVaultStorageAdapter();
+  const nowIso = new Date().toISOString();
+
   let mimeType = (input.mimeType ?? "application/octet-stream").toLowerCase();
   let fileSizeBytes = 0;
+  let storageProvider: VaultStorageProvider = "inline_legacy";
+  let storageBucket = "";
+  let storageObjectPath = "";
+  let sha256Checksum = "";
+  let verifiedAtUtc: string | null = null;
 
-  if (fileDataUrl) {
-    const match = /^data:([a-z0-9.+\-\/]+);base64,/i.exec(fileDataUrl);
-    if (!match || !ALLOWED_VAULT_MIMES.has(match[1].toLowerCase())) {
+  if (input.uploadIntentId) {
+    // New direct private storage commit path
+    const intent = await dbQueryOne<{
+      id: string;
+      guardian_id: string;
+      uploaded_by: string;
+      storage_provider: Exclude<VaultStorageProvider, "inline_legacy">;
+      storage_bucket: string;
+      storage_object_path: string;
+      expected_mime_type: string;
+      status: string;
+      expires_at_utc: string;
+    }>("SELECT * FROM health_vault_upload_intents WHERE id = ?", [
+      input.uploadIntentId,
+    ]);
+
+    if (
+      !intent ||
+      intent.uploaded_by !== user.id ||
+      intent.guardian_id !== input.guardianId
+    ) {
+      throw new AuthError("Upload authorization not found.", 404, "UPLOAD_INTENT_NOT_FOUND");
+    }
+    if (intent.status === "committed") {
+      throw new AuthError("Upload authorization was already used.", 409, "UPLOAD_ALREADY_COMMITTED");
+    }
+    if (Date.parse(intent.expires_at_utc) <= Date.now()) {
+      throw new AuthError("Upload session expired. Please retry upload.", 410, "UPLOAD_INTENT_EXPIRED");
+    }
+
+    const uploadedBytes = await adapter.downloadObject(intent.storage_object_path);
+    if (!uploadedBytes) {
       throw new AuthError(
-        "Only JPG, PNG, WEBP, and PDF files are accepted in the Health Vault.",
+        "File upload did not reach private storage. Please retry upload.",
         400,
-        "INVALID_VAULT_FILE"
+        "UPLOAD_OBJECT_MISSING"
       );
     }
-    mimeType = match[1].toLowerCase();
-    fileSizeBytes = Math.floor((fileDataUrl.length * 3) / 4);
-    // Phase 8: Vercel serverless request bodies are capped at 4.5 MB, and base64
-    // adds ~33%, so the real file limit is ~3 MB.
-    if (fileSizeBytes > 3_200_000) {
-      throw new AuthError(
-        "Document exceeds maximum upload size (3 MB). Try a smaller photo or PDF.",
-        413,
-        "VAULT_FILE_TOO_LARGE"
+
+    try {
+      const checked = validateVaultBinary(uploadedBytes, intent.expected_mime_type);
+      mimeType = checked.mimeType;
+      fileSizeBytes = checked.sizeBytes;
+      sha256Checksum = checked.sha256;
+      storageProvider = intent.storage_provider;
+      storageBucket = intent.storage_bucket;
+      storageObjectPath = intent.storage_object_path;
+      verifiedAtUtc = nowIso;
+    } catch (err) {
+      // Remove invalid/corrupt object immediately so it cannot linger in private storage
+      await adapter.deleteObject(intent.storage_object_path).catch(() => undefined);
+      await dbExecute(
+        "UPDATE health_vault_upload_intents SET status = 'cleaned' WHERE id = ?",
+        [intent.id]
       );
+      throw err;
     }
+
+    await dbExecute(
+      "UPDATE health_vault_upload_intents SET status = 'committed', sha256_checksum = ? WHERE id = ?",
+      [sha256Checksum, intent.id]
+    );
+  } else if ((input.fileDataUrl ?? "").trim()) {
+    // Backward-compatible base64 upload path -> automatically writes directly to private storage
+    const decoded = decodeBase64DataUrl(input.fileDataUrl!.trim());
+    const checked = validateVaultBinary(decoded.buffer, decoded.mimeType, 3_200_000);
+    const objPath = buildVaultObjectPath(input.guardianId, checked.mimeType);
+    await adapter.uploadObject(objPath, decoded.buffer, checked.mimeType);
+
+    mimeType = checked.mimeType;
+    fileSizeBytes = checked.sizeBytes;
+    sha256Checksum = checked.sha256;
+    storageProvider = adapter.provider;
+    storageBucket = adapter.bucket;
+    storageObjectPath = objPath;
+    verifiedAtUtc = nowIso;
   }
 
   const id = crypto.randomUUID();
-  const nowIso = new Date().toISOString();
   await dbExecute(
     `INSERT INTO health_vault_documents (
       id, pool_id, guardian_id, uploaded_by, title, category, document_date,
       provider_name, notes, tags_json, mime_type, file_data_url, file_size_bytes,
+      storage_provider, storage_bucket, storage_object_path, sha256_checksum,
+      migrated_at_utc, verified_at_utc,
       ocr_draft_json, ocr_source_label, shared_with_caregivers, created_at_utc, updated_at_utc
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       grant.poolId,
@@ -637,8 +818,13 @@ export async function createHealthVaultDocument(
       (input.notes ?? "").trim().slice(0, 800),
       JSON.stringify((input.tags ?? []).map((t) => t.trim()).filter(Boolean)),
       mimeType,
-      fileDataUrl,
       fileSizeBytes,
+      storageProvider,
+      storageBucket,
+      storageObjectPath,
+      sha256Checksum,
+      storageObjectPath ? nowIso : null,
+      verifiedAtUtc,
       input.ocrDraft ? JSON.stringify(input.ocrDraft) : null,
       (input.ocrSourceLabel ?? "").trim().slice(0, 120),
       input.sharedWithCaregivers === undefined ? true : Boolean(input.sharedWithCaregivers),
@@ -651,19 +837,31 @@ export async function createHealthVaultDocument(
   return docs.find((d) => d.id === id)!;
 }
 
-/** Returns one vault document's file, re-checking the same visibility rules as the list. */
-export async function getHealthVaultDocumentFile(
+/**
+ * Issues a short-lived signed read URL (90s TTL) for one vault attachment after
+ * verifying live parent consent, medicines grant, non-local-helper role, and
+ * per-document `shared_with_caregivers`. Works seamlessly for private object
+ * storage AND backward-compatible legacy base64 rows.
+ */
+export async function getHealthVaultDocumentAccess(
   user: AuthProfile,
-  documentId: string
-): Promise<{ id: string; mimeType: string; fileDataUrl: string }> {
+  documentId: string,
+  options?: { download?: boolean; ttlSeconds?: number }
+): Promise<HealthVaultDocumentAccess> {
   const row = await dbQueryOne<{
     id: string;
+    title: string;
     guardian_id: string;
     mime_type: string;
+    file_size_bytes: number;
     file_data_url: string | null;
+    storage_provider: VaultStorageProvider | null;
+    storage_object_path: string | null;
     shared_with_caregivers: number | boolean;
   }>(
-    "SELECT id, guardian_id, mime_type, file_data_url, shared_with_caregivers FROM health_vault_documents WHERE id = ?",
+    `SELECT id, title, guardian_id, mime_type, file_size_bytes, file_data_url,
+            storage_provider, storage_object_path, shared_with_caregivers
+     FROM health_vault_documents WHERE id = ?`,
     [documentId]
   );
   if (!row) throw new AuthError("Document not found.", 404);
@@ -677,11 +875,170 @@ export async function getHealthVaultDocumentFile(
   ) {
     throw new AuthError("You do not have access to this document.", 403);
   }
+
+  const ttl = options?.ttlSeconds ?? VAULT_SIGNED_READ_TTL_SECONDS;
+  const provider: VaultStorageProvider = row.storage_object_path
+    ? (row.storage_provider || "local_disk")
+    : "inline_legacy";
+
+  if (row.storage_object_path) {
+    const adapter = getVaultStorageAdapter();
+    const signed = await adapter.createSignedReadUrl(
+      row.storage_object_path,
+      row.id,
+      user.id,
+      ttl,
+      Boolean(options?.download)
+    );
+    return {
+      id: row.id,
+      title: row.title,
+      mimeType: row.mime_type || "application/octet-stream",
+      signedUrl: signed.signedUrl,
+      expiresAtUtc: signed.expiresAtUtc,
+      storageProvider: provider,
+      fileSizeBytes: Number(row.file_size_bytes ?? 0),
+    };
+  }
+
+  if (row.file_data_url) {
+    // Backward-compatible legacy base64 row served via short-lived signed blob URL
+    const signed = createLocalSignedReadUrl({
+      documentId: row.id,
+      viewerUserId: user.id,
+      ttlSeconds: ttl,
+      download: Boolean(options?.download),
+    });
+    return {
+      id: row.id,
+      title: row.title,
+      mimeType: row.mime_type || "application/octet-stream",
+      signedUrl: signed.signedUrl,
+      expiresAtUtc: signed.expiresAtUtc,
+      storageProvider: "inline_legacy",
+      fileSizeBytes: Number(row.file_size_bytes ?? 0),
+    };
+  }
+
+  throw new AuthError("This document does not have an attached file.", 404, "NO_VAULT_FILE");
+}
+
+/**
+ * Server-side binary read (used by `/api/caregiver/vault/blob` and backward-
+ * compatible server tests). Re-verifies permissions on every call!
+ */
+export async function getHealthVaultDocumentBinary(
+  user: AuthProfile,
+  documentId: string
+): Promise<{
+  id: string;
+  title: string;
+  mimeType: string;
+  buffer: Buffer;
+  storageProvider: VaultStorageProvider;
+}> {
+  const row = await dbQueryOne<{
+    id: string;
+    title: string;
+    guardian_id: string;
+    mime_type: string;
+    file_data_url: string | null;
+    storage_provider: VaultStorageProvider | null;
+    storage_object_path: string | null;
+    shared_with_caregivers: number | boolean;
+  }>(
+    `SELECT id, title, guardian_id, mime_type, file_data_url,
+            storage_provider, storage_object_path, shared_with_caregivers
+     FROM health_vault_documents WHERE id = ?`,
+    [documentId]
+  );
+  if (!row) throw new AuthError("Document not found.", 404);
+  const grant = await getAuthorizedHealthGrant(user, row.guardian_id);
+  const isGuardian = user.id === row.guardian_id && user.role === "guardian";
+  if (
+    !isGuardian &&
+    (!grant.shareMedicines ||
+      grant.roleTemplate === "local_helper" ||
+      !row.shared_with_caregivers)
+  ) {
+    throw new AuthError("You do not have access to this document.", 403);
+  }
+
+  if (row.storage_object_path) {
+    const adapter = getVaultStorageAdapter();
+    const buf = await adapter.downloadObject(row.storage_object_path);
+    if (buf) {
+      return {
+        id: row.id,
+        title: row.title,
+        mimeType: row.mime_type || "application/octet-stream",
+        buffer: buf,
+        storageProvider: row.storage_provider || adapter.provider,
+      };
+    }
+  }
+
+  if (row.file_data_url) {
+    const { mimeType, buffer } = decodeBase64DataUrl(row.file_data_url);
+    return {
+      id: row.id,
+      title: row.title,
+      mimeType,
+      buffer,
+      storageProvider: "inline_legacy",
+    };
+  }
+
+  throw new AuthError("Attachment file not found.", 404, "VAULT_FILE_MISSING");
+}
+
+/** Backward-compatible helper returning both signedUrl and reconstructed fileDataUrl. */
+export async function getHealthVaultDocumentFile(
+  user: AuthProfile,
+  documentId: string
+): Promise<{
+  id: string;
+  mimeType: string;
+  signedUrl: string;
+  expiresAtUtc: string;
+  storageProvider: VaultStorageProvider;
+  fileDataUrl: string;
+}> {
+  const access = await getHealthVaultDocumentAccess(user, documentId);
+  const bin = await getHealthVaultDocumentBinary(user, documentId);
   return {
-    id: row.id,
-    mimeType: row.mime_type || "application/octet-stream",
-    fileDataUrl: row.file_data_url || "",
+    id: access.id,
+    mimeType: access.mimeType,
+    signedUrl: access.signedUrl,
+    expiresAtUtc: access.expiresAtUtc,
+    storageProvider: access.storageProvider,
+    fileDataUrl: `data:${bin.mimeType};base64,${bin.buffer.toString("base64")}`,
   };
+}
+
+/** Parent-only per-document visibility control (immediately blocks/restores caregiver access). */
+export async function updateHealthVaultDocumentSharing(
+  user: AuthProfile,
+  documentId: string,
+  sharedWithCaregivers: boolean
+): Promise<HealthVaultDocumentRecord> {
+  const row = await dbQueryOne<{ id: string; guardian_id: string }>(
+    "SELECT id, guardian_id FROM health_vault_documents WHERE id = ?",
+    [documentId]
+  );
+  if (!row) throw new AuthError("Document not found.", 404);
+  if (user.role !== "guardian" || user.id !== row.guardian_id) {
+    throw new AuthError(
+      "Only the parent can change document sharing permissions.",
+      403
+    );
+  }
+  await dbExecute(
+    "UPDATE health_vault_documents SET shared_with_caregivers = ?, updated_at_utc = ? WHERE id = ?",
+    [Boolean(sharedWithCaregivers), new Date().toISOString(), documentId]
+  );
+  const docs = await listHealthVaultDocuments(user, row.guardian_id);
+  return docs.find((d) => d.id === documentId)!;
 }
 
 export async function deleteHealthVaultDocument(
@@ -692,20 +1049,31 @@ export async function deleteHealthVaultDocument(
     id: string;
     guardian_id: string;
     uploaded_by: string;
-  }>("SELECT id, guardian_id, uploaded_by FROM health_vault_documents WHERE id = ?", [
-    documentId,
-  ]);
+    storage_object_path: string | null;
+  }>(
+    "SELECT id, guardian_id, uploaded_by, storage_object_path FROM health_vault_documents WHERE id = ?",
+    [documentId]
+  );
   if (!row) throw new AuthError("Document not found.", 404);
   if (user.id !== row.guardian_id && user.id !== row.uploaded_by) {
     throw new AuthError("Only the parent or uploader can delete this document.", 403);
   }
   // Phase 8: an uploader whose access was revoked can no longer delete parent records
   if (user.id !== row.guardian_id) {
-    await getAuthorizedHealthGrant(user, row.guardian_id);
+    const grant = await getAuthorizedHealthGrant(user, row.guardian_id);
+    if (!grant.shareMedicines || grant.roleTemplate === "local_helper") {
+      throw new AuthError("Medicines sharing permission required to delete.", 403);
+    }
   }
   await dbExecute("DELETE FROM health_vault_documents WHERE id = ?", [
     documentId,
   ]);
+  if (row.storage_object_path) {
+    // Delete underlying private storage object; transient errors are caught by orphan reconciliation
+    await getVaultStorageAdapter()
+      .deleteObject(row.storage_object_path)
+      .catch(() => undefined);
+  }
 }
 
 // =============================================================================

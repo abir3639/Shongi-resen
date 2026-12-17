@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AuthProfile } from "@/lib/domain/types";
 import {
   evaluateMedicineReviewSafety,
@@ -603,12 +603,60 @@ describe("3. Real Postgres E2E Service: Review Gate, Inventory, Bazar Refills, C
     });
     expect(bareConfirmed.createdScheduleIds.length).toBe(1);
 
-    // Verify MedEx Bangladesh lookup returns live or fallback structured medicine data
-    const medexRes = await lookupMedicineFromMedex("Sergel", { fetchDetail: true });
-    expect(["medex_live", "curated_fallback"]).toContain(medexRes.source);
-    if (medexRes.source === "medex_live") {
-      expect(medexRes.results.length).toBeGreaterThan(0);
+    // Verify MedEx Bangladesh lookup deterministically (mocked HTTP fixture — zero external network flakiness)
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.startsWith("https://medex.com.bd/search?")) {
+          const searchHtml = `
+            <div class="search-result-title">
+              <a href="https://medex.com.bd/brands/13184/sergel-20-mg-capsule">
+                <img title="Capsule" /> Sergel 20 mg (Capsule)
+              </a>
+            </div>
+          `;
+          return new Response(searchHtml, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+          });
+        }
+        if (url === "https://medex.com.bd/brands/13184/sergel-20-mg-capsule") {
+          const detailHtml = `
+            <h1>Sergel <small>Capsule</small></h1>
+            <div title="Generic Name">Esomeprazole Magnesium Trihydrate</div>
+            <div title="Strength">20 mg</div>
+            <div title="Manufactured by">Healthcare Pharmaceuticals Ltd.</div>
+            <div>Unit Price: ৳ 7.00</div>
+            <div id="indications"><div class="ac-body">Indications Acid reflux and GERD management.</div></div>
+            <div id="dosage"><div class="ac-body">Dosage 20 mg once daily before meal as prescribed.</div></div>
+          `;
+          return new Response(detailHtml, {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      });
+
+    try {
+      const medexRes = await lookupMedicineFromMedex("Sergel", {
+        fetchDetail: true,
+      });
+      expect(medexRes.source).toBe("medex_live");
+      expect(medexRes.results.length).toBe(1);
       expect(medexRes.detail?.genericName).toMatch(/Esomeprazole/i);
+      expect(medexRes.detail?.unitPriceText).toContain("৳ 7.00");
+
+      // Also verify graceful curated fallback when MedEx is unreachable
+      fetchSpy.mockRejectedValueOnce(new Error("Simulated offline"));
+      const fallbackRes = await lookupMedicineFromMedex("Napa", {
+        fetchDetail: false,
+      });
+      expect(fallbackRes.source).toBe("curated_fallback");
+      expect(fallbackRes.curatedFallback).not.toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
     }
 
     // Guardian edits Napa to add explicit 5-day duration & shares Rx with family

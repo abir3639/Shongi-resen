@@ -1001,7 +1001,7 @@ export function CaregiverProfileView({
                       <p className="font-bold text-sm sm:text-base text-[#191919]">
                         {item.title}
                       </p>
-                      <p className="text-xs text-[#626262] truncate mt-0.5">
+                      <p className="text-xs text-[#626262] line-clamp-2 mt-0.5">
                         {item.summary}
                       </p>
                     </div>

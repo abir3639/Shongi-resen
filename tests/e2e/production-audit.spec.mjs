@@ -486,7 +486,99 @@ async function main() {
       await ctx.close();
     }
 
-    // ------------------------ Elderly Bengali parent with larger text at 360px
+    // ------------------------ P1-8 Browser E2E: Health Vault Private Storage & Parent Privacy Cutoff
+    {
+      const ctxC = await contextFor(browser, mim);
+      const pageC = await ctxC.newPage();
+      await go(pageC, `${BASE_URL}/caregiver?tab=health&parent=${ma.profile.id}`);
+      await pageC.getByTestId("upload-vault-btn").click();
+      await pageC.waitForTimeout(300);
+
+      const vaultForm = pageC.locator('[role="dialog"] form').first();
+      await vaultForm.locator('input[required]').first().fill("Phase8 Private Vault Lab");
+      const pdfBytes = Buffer.from("%PDF-1.4\n% Shongi Phase 8 private vault browser regression\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n");
+      await vaultForm.locator('input[type="file"]').setInputFiles({
+        name: "phase8-lab.pdf",
+        mimeType: "application/pdf",
+        buffer: pdfBytes,
+      });
+      await vaultForm.locator('button[type="submit"]').click();
+      await pageC.getByText("Phase8 Private Vault Lab").first().waitFor({ state: "visible", timeout: 10000 });
+
+      // Confirm metadata-only list returns NO inline base64 blob and fetches short-lived signed URL
+      const listRes = await api(mim.jar, "GET", `/api/caregiver/vault?parent=${ma.profile.id}`);
+      const uploadedDoc = (listRes.data?.documents ?? []).find((d) => d.title === "Phase8 Private Vault Lab");
+      check(
+        "Health Vault browser upload stores binary in private object storage (metadata-only list)",
+        Boolean(uploadedDoc) && !uploadedDoc.fileDataUrl && uploadedDoc.storageProvider !== "inline_legacy",
+        uploadedDoc ? `provider=${uploadedDoc.storageProvider} size=${uploadedDoc.fileSizeBytes}B` : "missing uploaded doc"
+      );
+
+      let issuedSignedUrl = "";
+      if (uploadedDoc) {
+        const accessRes = await api(mim.jar, "GET", `/api/caregiver/vault?id=${uploadedDoc.id}`);
+        issuedSignedUrl = accessRes.data?.file?.signedUrl || "";
+        const dlRes = await fetch(`${BASE_URL}${issuedSignedUrl}`, {
+          headers: { cookie: mim.jar.cookie },
+        });
+        check(
+          "Health Vault short-lived signed URL streams PDF bytes to authorized caregiver",
+          Boolean(issuedSignedUrl) && dlRes.status === 200 && (await dlRes.text()).startsWith("%PDF-1.4"),
+          `status ${dlRes.status}`
+        );
+
+        // Parent visits /connect and toggles document to private
+        const ctxP = await contextFor(browser, ma, { viewport: { width: 390, height: 844 } });
+        const pageP = await ctxP.newPage();
+        await go(pageP, `${BASE_URL}/connect`);
+        const privacyCard = pageP.getByTestId("parent-vault-privacy-card");
+        await privacyCard.waitFor({ state: "visible", timeout: 10000 });
+        const docToggleBtn = privacyCard.locator("li", { hasText: "Phase8 Private Vault Lab" }).getByRole("button").first();
+        await docToggleBtn.click();
+        await pageP.waitForTimeout(800);
+
+        // Previously issued signed URL MUST immediately return 403!
+        const revokedDl = await fetch(`${BASE_URL}${issuedSignedUrl}`, {
+          headers: { cookie: mim.jar.cookie },
+        });
+        check(
+          "Parent toggling Health Vault document private immediately blocks active signed URL (403)",
+          revokedDl.status === 403,
+          `status ${revokedDl.status}`
+        );
+
+        // Parent re-enables sharing so Caregiver can cleanly delete test fixture
+        await docToggleBtn.click();
+        await pageP.waitForTimeout(600);
+        await ctxP.close();
+
+        const delVaultRes = await api(mim.jar, "DELETE", `/api/caregiver/vault?id=${uploadedDoc.id}`);
+        check("Authorized caregiver deletes Health Vault document and removes private object", delVaultRes.ok, `status ${delVaultRes.status}`);
+      }
+      await ctxC.close();
+    }
+
+    // ------------------------ Elderly Bengali parent with larger text at 360px & 320px nav check
+    {
+      const ctx320 = await contextFor(browser, ma, { viewport: { width: 320, height: 780 }, isMobile: true, hasTouch: true });
+      const page320 = await ctx320.newPage();
+      await go(page320, `${BASE_URL}/parent`);
+      const clippedLabels = await page320.evaluate(() => {
+        const nav = document.querySelector('nav[aria-label="Mobile navigation"]');
+        if (!nav) return ["missing-nav"];
+        const spans = Array.from(nav.querySelectorAll("a > span:last-child, button > span:last-child"));
+        return spans
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => `${(el.textContent || "").trim()} (${el.scrollWidth}>${el.clientWidth})`);
+      });
+      check(
+        "Parent mobile bottom-nav Bengali labels fit cleanly at 320px without ellipsis clipping",
+        clippedLabels.length === 0,
+        clippedLabels.join(", ") || "all 5 labels unclipped"
+      );
+      await ctx320.close();
+    }
+
     {
       const ctx = await contextFor(browser, ma, { viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true });
       const page = await ctx.newPage();
@@ -521,8 +613,15 @@ async function main() {
       await ctx.close();
     }
 
-    // -------------------------------------------- Slow 3G first load (parent)
+    // -------------------------------------------- Slow 3G first load (parent — visual + true hydrated interactivity)
     {
+      // Ensure Ma has a fresh due dose for slow-3G interactive confirmation check
+      const beforeToday = await must(api(ma.jar, "GET", "/api/guardian/today"), "ma today before slow3g");
+      const firstDose = (beforeToday.data?.doses ?? [])[0];
+      if (firstDose && firstDose.status === "taken") {
+        await api(ma.jar, "POST", `/api/guardian/doses/${firstDose.id}/action`, { action: "undo", reason: "Reset before slow-3G test" });
+      }
+
       const ctx = await contextFor(browser, ma, { viewport: { width: 360, height: 780 } });
       const page = await ctx.newPage();
       const cdp = await ctx.newCDPSession(page);
@@ -532,10 +631,41 @@ async function main() {
       await page.goto(`${BASE_URL}/parent`, { waitUntil: "domcontentloaded", timeout: 120000 });
       await page.locator("main").first().waitFor({ state: "visible", timeout: 120000 });
       const mainVisibleMs = Date.now() - t0;
-      await page.getByRole("button", { name: /খেয়েছি|I took it/ }).first().waitFor({ state: "visible", timeout: 120000 }).catch(() => undefined);
+      const doseBtn = page.getByRole("button", { name: /খেয়েছি|I took it/ }).first();
+      await doseBtn.waitFor({ state: "visible", timeout: 120000 }).catch(() => undefined);
       const actionVisibleMs = Date.now() - t0;
-      metrics.parentTodaySlow3g = { mainVisibleMs, actionVisibleMs, ...(await navTiming(page)) };
-      check("Parent Today becomes usable on a slow 3G-like link within 20s", actionVisibleMs < 20000, `${actionVisibleMs}ms`);
+
+      // Measure TRUE hydrated interactivity: click the due dose button until React handles it & dispatches the take POST
+      let actionInteractiveMs = -1;
+      const doseConfirmPromise = page
+        .waitForResponse((res) => res.url().includes("/api/guardian/doses/") && res.url().endsWith("/action") && res.status() < 400, { timeout: 60000 })
+        .catch(() => null);
+      const clickStart = Date.now();
+      while (Date.now() - clickStart < 45000) {
+        const visible = await doseBtn.isVisible().catch(() => false);
+        if (visible) {
+          await doseBtn.click({ timeout: 2000 }).catch(() => undefined);
+        }
+        const settled = await Promise.race([
+          doseConfirmPromise.then((r) => Boolean(r)),
+          page.waitForTimeout(250).then(() => false),
+        ]);
+        if (settled) {
+          actionInteractiveMs = Date.now() - t0;
+          break;
+        }
+      }
+      const timing = await navTiming(page);
+      metrics.parentTodaySlow3g = { mainVisibleMs, actionVisibleMs, actionInteractiveMs, ...timing };
+      check(
+        "Parent Today due medicine button becomes visible & genuinely interactive under slow 3G (< 12s)",
+        actionVisibleMs < 12000 && actionInteractiveMs > 0 && actionInteractiveMs < 12000,
+        `visible=${actionVisibleMs}ms, interactive=${actionInteractiveMs}ms, transfer=${timing.transferKb}KB`
+      );
+      // Restore dose to pending cleanly so subsequent responsive matrix shows the due card
+      if (firstDose) {
+        await api(ma.jar, "POST", `/api/guardian/doses/${firstDose.id}/action`, { action: "undo", reason: "Restore after slow-3G check" });
+      }
       await ctx.close();
     }
 

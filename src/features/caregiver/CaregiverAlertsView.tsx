@@ -326,9 +326,27 @@ export function CaregiverAlertsView({
                       </span>
                     </h3>
                     <p className="text-xs text-[#626262] mt-0.5">
-                      {isBn
-                        ? `সক্রিয় প্রিসেট: ${preset} · নীরব সময় (${pref.travelTimezone || payload.profile.timezone}): ${pref.quietHoursEnabled ? `${pref.quietStartHhmm}–${pref.quietEndHhmm}` : "বন্ধ"}`
-                        : `Active preset: ${preset} · Quiet hours (${pref.travelTimezone || payload.profile.timezone}): ${pref.quietHoursEnabled ? `${pref.quietStartHhmm}–${pref.quietEndHhmm}` : "Off"}`}
+                      {(() => {
+                        const presetLabel =
+                          preset === "essential"
+                            ? isBn
+                              ? "জরুরি মাত্র"
+                              : "Essential"
+                            : preset === "balanced"
+                              ? isBn
+                                ? "সুষম"
+                                : "Balanced"
+                              : preset === "detailed"
+                                ? isBn
+                                  ? "বিস্তারিত"
+                                  : "Detailed"
+                                : isBn
+                                  ? "নিজস্ব"
+                                  : "Custom";
+                        return isBn
+                          ? `সক্রিয় প্রিসেট: ${presetLabel} · নীরব সময় (${pref.travelTimezone || payload.profile.timezone}): ${pref.quietHoursEnabled ? `${pref.quietStartHhmm}–${pref.quietEndHhmm}` : "বন্ধ"}`
+                          : `Active preset: ${presetLabel} · Quiet hours (${pref.travelTimezone || payload.profile.timezone}): ${pref.quietHoursEnabled ? `${pref.quietStartHhmm}–${pref.quietEndHhmm}` : "Off"}`;
+                      })()}
                     </p>
                   </div>
 
