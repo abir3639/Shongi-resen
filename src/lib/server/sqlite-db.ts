@@ -1239,6 +1239,24 @@ function initSchema(db: DatabaseSync) {
     );
     CREATE INDEX IF NOT EXISTS idx_health_vault_intents_status_exp
       ON health_vault_upload_intents(status, expires_at_utc);
+
+    CREATE TABLE IF NOT EXISTS mobile_push_devices (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      installation_id TEXT NOT NULL,
+      platform TEXT NOT NULL CHECK (platform IN ('android', 'ios')),
+      expo_push_token TEXT NOT NULL,
+      device_name TEXT NOT NULL DEFAULT '',
+      app_env TEXT NOT NULL DEFAULT 'development',
+      active INTEGER NOT NULL DEFAULT 1,
+      created_at_utc TEXT NOT NULL,
+      updated_at_utc TEXT NOT NULL,
+      UNIQUE (user_id, installation_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_mobile_push_devices_user_active
+      ON mobile_push_devices(user_id, active);
+    CREATE INDEX IF NOT EXISTS idx_mobile_push_devices_installation
+      ON mobile_push_devices(installation_id);
   `);
 
   addColsIfMissing("health_vault_documents", [

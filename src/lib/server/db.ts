@@ -935,6 +935,21 @@ async function ensurePgBootstrap(
           created_at_utc timestamptz NOT NULL DEFAULT now()
         )
       `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.mobile_push_devices (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          installation_id text NOT NULL,
+          platform text NOT NULL CHECK (platform IN ('android', 'ios')),
+          expo_push_token text NOT NULL,
+          device_name text NOT NULL DEFAULT '',
+          app_env text NOT NULL DEFAULT 'development',
+          active boolean NOT NULL DEFAULT true,
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          updated_at_utc timestamptz NOT NULL DEFAULT now(),
+          UNIQUE (user_id, installation_id)
+        )
+      `);
     })().catch((err) => {
       globalForPg.__shongiPgBootstrapped = undefined;
       throw err;

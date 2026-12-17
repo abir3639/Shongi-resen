@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
-import { cookies } from "next/headers";
+import { createClient } from "@supabase/supabase-js";
+import { cookies, headers } from "next/headers";
 import type { AppLanguage, AuthProfile, UserRole } from "@/lib/domain/types";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { getSupabaseAnonKey, getSupabaseUrl } from "@/lib/supabase/env";
 import {
   createSupabaseServerClient,
   isSupabaseServerConfigured,
@@ -13,6 +15,48 @@ import {
   dbTransaction,
   isUsingPostgres,
 } from "./db";
+
+export interface MobileSessionPayload {
+  provider: "local" | "supabase";
+  accessToken: string;
+  refreshToken: string | null;
+  expiresAt: string;
+}
+
+function createStatelessSupabaseAnonClient() {
+  const url = getSupabaseUrl();
+  const anonKey = getSupabaseAnonKey();
+  if (!url || !anonKey) {
+    throw new AuthError("Supabase authentication is not configured.", 503);
+  }
+  return createClient(url, anonKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+}
+
+export function isMobileClientRequest(request: Request): boolean {
+  return request.headers.get("x-shongi-client")?.trim().toLowerCase() === "mobile";
+}
+
+export async function readAuthorizationHeader(): Promise<{
+  present: boolean;
+  token: string | null;
+}> {
+  try {
+    const hdrs = await headers();
+    const raw = hdrs.get("authorization");
+    if (raw === null) return { present: false, token: null };
+    const match = raw.trim().match(/^Bearer\s+([A-Za-z0-9._~+/=-]{16,4096})$/i);
+    if (!match) return { present: true, token: null };
+    return { present: true, token: match[1] };
+  } catch {
+    // Called outside a Next.js request context (e.g. direct Vitest service tests)
+    return { present: false, token: null };
+  }
+}
 
 export const SESSION_COOKIE_NAME = "shongi_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -199,22 +243,26 @@ export async function clearSessionCookie() {
 
 const AVATAR_TONES = ["#FCECE0", "#DCEFE3", "#E4ECE8", "#F3E5D8", "#E3ECF2"];
 
-export async function createAccountLocal(input: {
-  email: string;
-  password: string;
-  role: UserRole;
-  fullName: string;
-  displayName?: string;
-  relationshipLabel?: string;
-  language?: AppLanguage;
-  timezone?: string;
-  phone?: string;
-}): Promise<{
+export async function createAccountLocal(
+  input: {
+    email: string;
+    password: string;
+    role: UserRole;
+    fullName: string;
+    displayName?: string;
+    relationshipLabel?: string;
+    language?: AppLanguage;
+    timezone?: string;
+    phone?: string;
+  },
+  options?: { issueMobileSession?: boolean }
+): Promise<{
   profile: AuthProfile;
   rawSessionToken: string;
   sessionExpiresAt: string;
   verificationCode: string;
   managedBySupabase?: boolean;
+  mobileSession?: MobileSessionPayload;
 }> {
   const email = input.email.trim().toLowerCase();
   const fullName = input.fullName.trim();
@@ -315,7 +363,39 @@ export async function createAccountLocal(input: {
       throw dbErr;
     }
 
-    // Establish real @supabase/ssr session cookies immediately
+    if (options?.issueMobileSession) {
+      const stateless = createStatelessSupabaseAnonClient();
+      const { data: signInData, error: signInErr } =
+        await stateless.auth.signInWithPassword({
+          email,
+          password: input.password,
+        });
+      if (signInErr || !signInData.session) {
+        throw new AuthError(
+          signInErr?.message || "Account created, please sign in.",
+          500,
+          "SESSION_INIT_FAILED"
+        );
+      }
+      const expIso = signInData.session.expires_at
+        ? new Date(signInData.session.expires_at * 1000).toISOString()
+        : new Date(Date.now() + 3600 * 1000).toISOString();
+      return {
+        profile,
+        rawSessionToken: "",
+        sessionExpiresAt: expIso,
+        verificationCode: "",
+        managedBySupabase: true,
+        mobileSession: {
+          provider: "supabase",
+          accessToken: signInData.session.access_token,
+          refreshToken: signInData.session.refresh_token,
+          expiresAt: expIso,
+        },
+      };
+    }
+
+    // Establish real @supabase/ssr session cookies immediately for web
     const supabase = await createSupabaseServerClient();
     const { error: signInErr } = await supabase.auth.signInWithPassword({
       email,
@@ -451,17 +531,29 @@ export async function createAccountLocal(input: {
     rawSessionToken: rawToken,
     sessionExpiresAt: expiresAt,
     verificationCode,
+    ...(options?.issueMobileSession
+      ? {
+          mobileSession: {
+            provider: "local" as const,
+            accessToken: rawToken,
+            refreshToken: null,
+            expiresAt,
+          },
+        }
+      : {}),
   };
 }
 
 export async function loginLocal(
   emailInput: string,
-  password: string
+  password: string,
+  options?: { issueMobileSession?: boolean }
 ): Promise<{
   profile: AuthProfile;
   rawSessionToken: string;
   sessionExpiresAt: string;
   managedBySupabase?: boolean;
+  mobileSession?: MobileSessionPayload;
 }> {
   const email = emailInput.trim().toLowerCase();
   const rl = await checkRateLimit(`login:${email}`, 15, 300);
@@ -474,7 +566,9 @@ export async function loginLocal(
   }
 
   if (isSupabaseServerConfigured()) {
-    const supabase = await createSupabaseServerClient();
+    const supabase = options?.issueMobileSession
+      ? createStatelessSupabaseAnonClient()
+      : await createSupabaseServerClient();
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
@@ -497,11 +591,24 @@ export async function loginLocal(
       await supabase.auth.signOut().catch(() => undefined);
       throw new AuthError("Invalid email or password.", 401, "INVALID_CREDENTIALS");
     }
+    const expIso = data.session?.expires_at
+      ? new Date(data.session.expires_at * 1000).toISOString()
+      : new Date(Date.now() + SESSION_TTL_MS).toISOString();
     return {
       profile: mapProfileRow(row),
       rawSessionToken: "",
-      sessionExpiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString(),
+      sessionExpiresAt: expIso,
       managedBySupabase: true,
+      ...(options?.issueMobileSession && data.session
+        ? {
+            mobileSession: {
+              provider: "supabase" as const,
+              accessToken: data.session.access_token,
+              refreshToken: data.session.refresh_token,
+              expiresAt: expIso,
+            },
+          }
+        : {}),
     };
   }
 
@@ -527,6 +634,16 @@ export async function loginLocal(
     profile: mapProfileRow(row),
     rawSessionToken: rawToken,
     sessionExpiresAt: expiresAt,
+    ...(options?.issueMobileSession
+      ? {
+          mobileSession: {
+            provider: "local" as const,
+            accessToken: rawToken,
+            refreshToken: null,
+            expiresAt,
+          },
+        }
+      : {}),
   };
 }
 
@@ -800,7 +917,7 @@ export async function getSessionFromToken(
   rawToken: string | undefined | null
 ): Promise<AuthProfile | null> {
   if (!rawToken) return null;
-  if (isUsingPostgres()) return null;
+  if (isSupabaseServerConfigured()) return null;
   const tokenHash = hashSecret(rawToken);
   const row = await dbQueryOne<ProfileRow & { expires_at: string }>(
     `SELECT p.*, s.expires_at
@@ -821,7 +938,39 @@ export async function getSessionFromToken(
   return mapProfileRow(row);
 }
 
+export async function getServerSessionFromBearer(
+  bearerToken: string
+): Promise<AuthProfile | null> {
+  if (isSupabaseServerConfigured()) {
+    try {
+      const supabase = createStatelessSupabaseAnonClient();
+      const {
+        data: { user },
+        error,
+      } = await supabase.auth.getUser(bearerToken);
+      if (error || !user) return null;
+      const profile = await dbQueryOne<ProfileRow>(
+        "SELECT * FROM profiles WHERE id = ?",
+        [user.id]
+      );
+      if (!profile || profile.deleted_at) return null;
+      return mapProfileRow(profile);
+    } catch {
+      return null;
+    }
+  }
+  return getSessionFromToken(bearerToken);
+}
+
 export async function getServerSession(): Promise<AuthProfile | null> {
+  // 1. Mobile / API Bearer token authentication (strict: malformed header rejects immediately without cookie fallback)
+  const authHeader = await readAuthorizationHeader();
+  if (authHeader.present) {
+    if (!authHeader.token) return null;
+    return getServerSessionFromBearer(authHeader.token);
+  }
+
+  // 2. Existing Web Cookie authentication (100% preserved)
   if (isSupabaseServerConfigured()) {
     try {
       const supabase = await createSupabaseServerClient();
@@ -844,9 +993,87 @@ export async function getServerSession(): Promise<AuthProfile | null> {
     }
   }
 
+  if (isUsingPostgres()) return null;
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   return getSessionFromToken(rawToken);
+}
+
+export async function refreshMobileSession(input: {
+  refreshToken?: string | null;
+  bearerToken?: string | null;
+}): Promise<{ profile: AuthProfile; mobileSession: MobileSessionPayload }> {
+  if (isSupabaseServerConfigured()) {
+    const rt = input.refreshToken?.trim();
+    if (!rt) {
+      throw new AuthError("Refresh token is required.", 401, "INVALID_REFRESH");
+    }
+    const supabase = createStatelessSupabaseAnonClient();
+    const { data, error } = await supabase.auth.refreshSession({
+      refresh_token: rt,
+    });
+    if (error || !data.user || !data.session) {
+      throw new AuthError(
+        "Session expired. Please sign in again.",
+        401,
+        "SESSION_EXPIRED"
+      );
+    }
+    const row = await dbQueryOne<ProfileRow>(
+      "SELECT * FROM profiles WHERE id = ?",
+      [data.user.id]
+    );
+    if (!row || row.deleted_at) {
+      throw new AuthError("Account is no longer active.", 401, "ACCOUNT_INACTIVE");
+    }
+    const expIso = data.session.expires_at
+      ? new Date(data.session.expires_at * 1000).toISOString()
+      : new Date(Date.now() + 3600 * 1000).toISOString();
+    return {
+      profile: mapProfileRow(row),
+      mobileSession: {
+        provider: "supabase",
+        accessToken: data.session.access_token,
+        refreshToken: data.session.refresh_token,
+        expiresAt: expIso,
+      },
+    };
+  }
+
+  const rawBearer = input.bearerToken?.trim();
+  if (!rawBearer) {
+    throw new AuthError("Authorization token is required.", 401, "UNAUTHORIZED");
+  }
+  const existingProfile = await getSessionFromToken(rawBearer);
+  if (!existingProfile) {
+    throw new AuthError(
+      "Session expired. Please sign in again.",
+      401,
+      "SESSION_EXPIRED"
+    );
+  }
+  // Atomically rotate local session token so old token cannot be replayed
+  const oldHash = hashSecret(rawBearer);
+  const newToken = generateOpaqueToken(32);
+  const newHash = hashSecret(newToken);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString();
+  await dbTransaction(async (tx) => {
+    await tx.execute("DELETE FROM sessions WHERE token_hash = ?", [oldHash]);
+    await tx.execute(
+      "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+      [newHash, existingProfile.id, expiresAt, now.toISOString()]
+    );
+  });
+  return {
+    profile: existingProfile,
+    mobileSession: {
+      provider: "local",
+      accessToken: newToken,
+      refreshToken: null,
+      expiresAt,
+    },
+  };
 }
 
 export async function requireServerSession(): Promise<AuthProfile> {
@@ -857,7 +1084,37 @@ export async function requireServerSession(): Promise<AuthProfile> {
   return session;
 }
 
-export async function logoutCurrentSession(): Promise<void> {
+export async function logoutCurrentSession(options?: {
+  installationId?: string | null;
+}): Promise<void> {
+  const authHeader = await readAuthorizationHeader();
+  const currentSession = await getServerSession().catch(() => null);
+
+  if (currentSession && options?.installationId?.trim()) {
+    await dbExecute(
+      "DELETE FROM mobile_push_devices WHERE user_id = ? AND installation_id = ?",
+      [currentSession.id, options.installationId.trim()]
+    ).catch(() => undefined);
+  }
+
+  if (authHeader.present) {
+    if (authHeader.token) {
+      if (isSupabaseServerConfigured()) {
+        try {
+          const admin = createSupabaseAdminClient();
+          await admin.auth.admin.signOut(authHeader.token, "local");
+        } catch {
+          // ignore if token already expired
+        }
+      } else {
+        await dbExecute("DELETE FROM sessions WHERE token_hash = ?", [
+          hashSecret(authHeader.token),
+        ]);
+      }
+    }
+    return;
+  }
+
   if (isSupabaseServerConfigured()) {
     try {
       const supabase = await createSupabaseServerClient();

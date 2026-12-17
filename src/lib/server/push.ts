@@ -365,6 +365,12 @@ async function createAndDispatchNotificationUnsafe(
     }
   }
 
+  // Dispatch native mobile Expo Push notifications (Android FCM / iOS APNs via Expo Push)
+  // Strict lock-screen privacy: NEVER include medication names, sugar values, or Health Vault titles.
+  if (deliveryStatus !== "muted") {
+    await dispatchMobilePushForNotification(created).catch(() => undefined);
+  }
+
   return created;
 }
 
@@ -655,4 +661,194 @@ export async function savePushSubscription(
       nowIso,
     ]
   );
+}
+
+export interface MobilePushDeviceRecord {
+  id: string;
+  userId: string;
+  installationId: string;
+  platform: "android" | "ios";
+  expoPushToken: string;
+  deviceName: string;
+  appEnv: string;
+  active: boolean;
+  updatedAtUtc: string;
+}
+
+export async function registerMobilePushDevice(
+  userId: string,
+  input: {
+    installationId: string;
+    platform: "android" | "ios";
+    expoPushToken: string;
+    deviceName?: string;
+    appEnv?: string;
+  }
+): Promise<MobilePushDeviceRecord> {
+  const nowIso = new Date().toISOString();
+  const installationId = input.installationId.trim();
+  const expoPushToken = input.expoPushToken.trim();
+  const deviceName = (input.deviceName ?? "").trim().slice(0, 120);
+  const appEnv = (input.appEnv ?? "development").trim().slice(0, 40);
+
+  // Critical account-switch privacy guard: deactivate this installation on any previous account on the same phone!
+  await dbExecute(
+    `UPDATE mobile_push_devices
+     SET active = FALSE, updated_at_utc = ?
+     WHERE installation_id = ? AND user_id <> ?`,
+    [nowIso, installationId, userId]
+  );
+
+  const id = crypto.randomUUID();
+  await dbExecute(
+    `INSERT INTO mobile_push_devices (
+      id, user_id, installation_id, platform, expo_push_token,
+      device_name, app_env, active, created_at_utc, updated_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?)
+    ON CONFLICT (user_id, installation_id) DO UPDATE SET
+      platform = excluded.platform,
+      expo_push_token = excluded.expo_push_token,
+      device_name = excluded.device_name,
+      app_env = excluded.app_env,
+      active = TRUE,
+      updated_at_utc = excluded.updated_at_utc`,
+    [
+      id,
+      userId,
+      installationId,
+      input.platform,
+      expoPushToken,
+      deviceName,
+      appEnv,
+      nowIso,
+      nowIso,
+    ]
+  );
+
+  return {
+    id,
+    userId,
+    installationId,
+    platform: input.platform,
+    expoPushToken,
+    deviceName,
+    appEnv,
+    active: true,
+    updatedAtUtc: nowIso,
+  };
+}
+
+export async function unregisterMobilePushDevice(
+  userId: string,
+  installationId: string
+): Promise<void> {
+  await dbExecute(
+    "DELETE FROM mobile_push_devices WHERE user_id = ? AND installation_id = ?",
+    [userId, installationId.trim()]
+  );
+}
+
+export async function listMobilePushDevicesForUser(
+  userId: string
+): Promise<MobilePushDeviceRecord[]> {
+  const rows = await dbQueryAll<{
+    id: string;
+    user_id: string;
+    installation_id: string;
+    platform: "android" | "ios";
+    expo_push_token: string;
+    device_name: string;
+    app_env: string;
+    active: number | boolean;
+    updated_at_utc: string;
+  }>(
+    "SELECT * FROM mobile_push_devices WHERE user_id = ? AND active = TRUE ORDER BY updated_at_utc DESC",
+    [userId]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    userId: r.user_id,
+    installationId: r.installation_id,
+    platform: r.platform,
+    expoPushToken: r.expo_push_token,
+    deviceName: r.device_name,
+    appEnv: r.app_env,
+    active: Boolean(r.active),
+    updatedAtUtc: r.updated_at_utc,
+  }));
+}
+
+async function dispatchMobilePushForNotification(
+  notif: AppNotification
+): Promise<void> {
+  if (process.env.SHONGI_DISABLE_EXTERNAL_PUSH === "true") return;
+  const devices = await listMobilePushDevicesForUser(notif.recipientId);
+  const validTokens = devices.filter(
+    (d) =>
+      d.expoPushToken.startsWith("ExponentPushToken[") ||
+      d.expoPushToken.startsWith("ExpoPushToken[")
+  );
+  if (validTokens.length === 0) return;
+
+  const recipient = await dbQueryOne<{ language: string }>(
+    "SELECT language FROM profiles WHERE id = ?",
+    [notif.recipientId]
+  );
+  const isBn = recipient?.language === "bn";
+  const isUrgent = notif.priority === "urgent";
+
+  // Lock-screen-safe copy: NEVER include medicine names, blood sugar values, or Vault document titles
+  const title = isUrgent
+    ? isBn
+      ? "সঙ্গী জরুরি সতর্কতা"
+      : "Shongi Family Urgent Alert"
+    : isBn
+      ? "সঙ্গী পারিবারিক আপডেট"
+      : "Shongi Family Update";
+  const body = isUrgent
+    ? isBn
+      ? "পরিবারের কারও জরুরি মনোযোগ প্রয়োজন। দেখতে সঙ্গী খুলুন।"
+      : "Someone in your Family Pool needs urgent attention. Open Shongi to view."
+    : isBn
+      ? "একটি নতুন পারিবারিক আপডেট এসেছে। দেখতে সঙ্গী খুলুন।"
+      : "A new family care update is waiting in Shongi.";
+
+  const messages = validTokens.map((d) => ({
+    to: d.expoPushToken,
+    sound: "default",
+    priority: isUrgent ? "high" : "default",
+    channelId: isUrgent ? "shongi-sos-urgent" : "shongi-routine",
+    title,
+    body,
+    data: {
+      notificationId: notif.id,
+      category: notif.category,
+      guardianId: notif.guardianId,
+      deepLink: notif.deepLink,
+      priority: notif.priority,
+    },
+  }));
+
+  const res = await fetch("https://exp.host/--/api/v2/push/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(messages),
+  });
+  if (!res.ok) return;
+
+  const payload = (await res.json().catch(() => ({}))) as {
+    data?: { status?: string; details?: { error?: string } }[];
+  };
+  const tickets = Array.isArray(payload.data) ? payload.data : [];
+  for (let i = 0; i < tickets.length && i < validTokens.length; i++) {
+    if (tickets[i]?.details?.error === "DeviceNotRegistered") {
+      await dbExecute(
+        "UPDATE mobile_push_devices SET active = FALSE, updated_at_utc = ? WHERE id = ?",
+        [new Date().toISOString(), validTokens[i].id]
+      );
+    }
+  }
 }

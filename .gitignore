@@ -45,3 +45,18 @@ next-env.d.ts
 .shongi-local/
 test-results/
 playwright-report/
+
+# mobile app build outputs & local signing
+apps/mobile/node_modules/
+apps/mobile/.expo/
+apps/mobile/dist/
+apps/mobile/web-build/
+apps/mobile/android/
+apps/mobile/ios/
+apps/mobile/artifacts/*.apk
+apps/mobile/artifacts/*.aab
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   createAccountLocal,
+  isMobileClientRequest,
   setSessionCookie,
 } from "@/lib/server/auth";
 import { jsonError, jsonOk } from "@/lib/server/http";
@@ -20,8 +21,11 @@ const SignupSchema = z.object({
 export async function POST(request: Request) {
   try {
     const body = SignupSchema.parse(await request.json());
-    const result = await createAccountLocal(body);
-    if (!result.managedBySupabase) {
+    const isMobile = isMobileClientRequest(request);
+    const result = await createAccountLocal(body, {
+      issueMobileSession: isMobile,
+    });
+    if (!isMobile && !result.managedBySupabase) {
       await setSessionCookie(result.rawSessionToken, result.sessionExpiresAt);
     }
 
@@ -29,6 +33,9 @@ export async function POST(request: Request) {
       {
         profile: result.profile,
         verificationRequired: !result.profile.emailVerified,
+        ...(isMobile && result.mobileSession
+          ? { mobileSession: result.mobileSession }
+          : {}),
         // Returned only in non-Supabase local mode so developers & automated tests can verify email without an external SMTP server
         ...(result.verificationCode && !result.managedBySupabase
           ? { localVerificationCode: result.verificationCode }
