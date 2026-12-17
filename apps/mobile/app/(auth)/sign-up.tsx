@@ -1,0 +1,195 @@
+import React, { useState } from "react";
+import { ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useAuth } from "@/lib/AuthProvider";
+import { useA11yTheme } from "@/theme/A11yThemeProvider";
+import {
+  ShongiButton,
+  ShongiCard,
+  ShongiHeader,
+  ShongiText,
+  SlidingSegmentTrack,
+} from "@/components/ShongiUI";
+import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
+import type { UserRole } from "@shongi/shared";
+
+export default function SignUpScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ role?: string }>();
+  const { signUp } = useAuth();
+  const { palette, prefs, isBengali } = useA11yTheme();
+
+  const [role, setRole] = useState<UserRole>(
+    params.role === "caregiver" ? "caregiver" : "guardian"
+  );
+  const [fullName, setFullName] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [relationshipLabel, setRelationshipLabel] = useState(
+    role === "guardian" ? "Ma" : "Daughter"
+  );
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleSubmit = async () => {
+    setError("");
+    if (!fullName.trim() || !email.trim() || password.length < 8) {
+      setError(
+        isBengali
+          ? "নাম, ইমেইল এবং কমপক্ষে ৮ অক্ষরের পাসওয়ার্ড দিন।"
+          : "Enter your full name, email, and a password of at least 8 characters."
+      );
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const tz =
+        Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Dhaka";
+      const res = await signUp({
+        email: email.trim(),
+        password,
+        role,
+        fullName: fullName.trim(),
+        displayName: displayName.trim() || fullName.trim().split(/\s+/)[0],
+        relationshipLabel: relationshipLabel.trim(),
+        language: prefs.language,
+        timezone: tz,
+        phone: phone.trim() || undefined,
+      });
+      if (res.verificationCode) {
+        router.replace(
+          `/(auth)/verify?code=${encodeURIComponent(res.verificationCode)}` as never
+        );
+      } else {
+        router.replace("/(auth)/onboarding" as never);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not create account."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <View style={[styles.screen, { backgroundColor: palette.bg }]}>
+      <ShongiHeader />
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        <ShongiText size={26} weight="800">
+          {isBengali ? "নতুন সঙ্গী অ্যাকাউন্ট" : "Create your Shongi account"}
+        </ShongiText>
+
+        <SlidingSegmentTrack
+          items={[
+            { key: "guardian", label: isBengali ? "আমি বাবা/মা" : "I'm a parent" },
+            {
+              key: "caregiver",
+              label: isBengali ? "আমি সন্তান/যত্নকারী" : "Supporting parents",
+            },
+          ]}
+          selectedKey={role}
+          onSelect={(next) => {
+            setRole(next);
+            setRelationshipLabel(next === "guardian" ? "Ma" : "Daughter");
+          }}
+        />
+
+        <TextInput
+          testID="signup-fullname"
+          value={fullName}
+          onChangeText={setFullName}
+          placeholder={isBengali ? "সম্পূর্ণ নাম" : "Full name"}
+          placeholderTextColor={palette.inkMuted}
+          style={[styles.input, { borderColor: palette.borderStrong, color: palette.ink }]}
+        />
+        <TextInput
+          testID="signup-displayname"
+          value={displayName}
+          onChangeText={setDisplayName}
+          placeholder={
+            isBengali ? "ডাকনাম (যেমন: মা, বাবা, ফারহানা)" : "Display name (e.g. Ma, Baba, Farhana)"
+          }
+          placeholderTextColor={palette.inkMuted}
+          style={[styles.input, { borderColor: palette.borderStrong, color: palette.ink }]}
+        />
+        <TextInput
+          testID="signup-relationship"
+          value={relationshipLabel}
+          onChangeText={setRelationshipLabel}
+          placeholder={
+            isBengali ? "সম্পর্ক (যেমন: মা, বাবা, ছেলে, মেয়ে)" : "Relationship (e.g. Ma, Baba, Son, Daughter)"
+          }
+          placeholderTextColor={palette.inkMuted}
+          style={[styles.input, { borderColor: palette.borderStrong, color: palette.ink }]}
+        />
+        <TextInput
+          testID="signup-email"
+          value={email}
+          onChangeText={setEmail}
+          autoCapitalize="none"
+          keyboardType="email-address"
+          placeholder={isBengali ? "ইমেইল" : "Email address"}
+          placeholderTextColor={palette.inkMuted}
+          style={[styles.input, { borderColor: palette.borderStrong, color: palette.ink }]}
+        />
+        <TextInput
+          testID="signup-phone"
+          value={phone}
+          onChangeText={setPhone}
+          keyboardType="phone-pad"
+          placeholder={isBengali ? "ফোন নম্বর (ঐচ্ছিক)" : "Phone number (optional)"}
+          placeholderTextColor={palette.inkMuted}
+          style={[styles.input, { borderColor: palette.borderStrong, color: palette.ink }]}
+        />
+        <TextInput
+          testID="signup-password"
+          value={password}
+          onChangeText={setPassword}
+          secureTextEntry
+          placeholder={isBengali ? "পাসওয়ার্ড (কমপক্ষে ৮ অক্ষর)" : "Password (min 8 characters)"}
+          placeholderTextColor={palette.inkMuted}
+          style={[styles.input, { borderColor: palette.borderStrong, color: palette.ink }]}
+        />
+
+        {error ? (
+          <ShongiCard tone="danger">
+            <ShongiText size={14} weight="700" color={palette.sosRed}>
+              {error}
+            </ShongiText>
+          </ShongiCard>
+        ) : null}
+
+        <ShongiButton
+          testID="signup-submit"
+          label={isBengali ? "অ্যাকাউন্ট তৈরি করুন" : "Create account"}
+          onPress={handleSubmit}
+          loading={submitting}
+          size="lg"
+        />
+        <ShongiButton
+          label={isBengali ? "আগেই অ্যাকাউন্ট আছে? সাইন ইন" : "Already have an account? Sign in"}
+          onPress={() => router.replace("/(auth)/sign-in" as never)}
+          variant="ghost"
+        />
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  content: { padding: SHONGI_SPACING.xl, gap: SHONGI_SPACING.md },
+  input: {
+    minHeight: 52,
+    borderWidth: 1.5,
+    borderRadius: SHONGI_RADII.md,
+    paddingHorizontal: 14,
+    fontSize: 16,
+  },
+});
