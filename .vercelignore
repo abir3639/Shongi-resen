@@ -1,0 +1,3 @@
+# Keep Vercel web deployments fast by excluding native mobile app sources, APK binaries, and mobile emulator screenshots
+apps/mobile/
+docs/mobile/evidence/

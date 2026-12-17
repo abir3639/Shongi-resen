@@ -1,9 +1,58 @@
-# Shongi 2 • Family Care Companion
+# Shongi 2 (সঙ্গী) • Family Care Companion (Web + Native Android/iOS)
 
-A bilingual (**English & বাংলা**) family care Progressive Web App built with **Next.js 16 (App Router)**, **React 19**, **TypeScript**, and **Tailwind CSS v4**. Shongi provides two role-separated experiences under one warm editorial identity:
+A bilingual (**English & বাংলা**) family care ecosystem built with **Next.js 16 (App Router)**, **React 19**, **Expo SDK 54 / React Native**, **TypeScript**, **Tailwind CSS v4**, and **Supabase / PostgreSQL**. Shongi connects elderly Bangladeshi parents (**Guardian**) with their children (**Caregiver**) across web and mobile using one shared backend, authentication system, and real-time sync layer.
 
-- **Guardian (`/parent`)** — Calm, dignified daily companion for mothers and fathers: large `56px` next-action medicine card (`I took it`, `Remind me later`, `Skip`, `Undo`), honest meal check-in (`Full meal`, `Light meal`, `Skipped`, `Unsure`), chronological day plan, *Read my day aloud* voice summary, AponKontho voice clips, Daily Bangla Voice Check-In, OshudhChokh prescription tools, Brain Games, Bazar, and per-Guardian category sharing controls (`/connect`).
-- **Caregiver (`/caregiver`)** — Coordination workspace for adult children: deep-forest sidebar on desktop (`12-column` daily overview + attention rail), 5-tab phone navigation (`Overview`, `Activity`, `Alerts`, `Family`, `Profile`), All/Parent switcher, parent local-time & abroad timezone difference labels, read-only medicine schedules with correction history, honest 7-day summaries, gentle preset nudges, and prioritized multi-parent SOS handling.
+> **Live Web App**: [https://shongi-resen.vercel.app](https://shongi-resen.vercel.app)  
+> **Download Native Android App (`v0.1.0`)**: [**Download `shongi-v0.1.0.apk`**](https://github.com/abir3639/Shongi-resen/raw/main/apps/mobile/artifacts/shongi-v0.1.0.apk) (`74.32 MB` · `com.shongi.app` · Android 7.0+ / Target SDK 35 · Connects directly to live `https://shongi-resen.vercel.app`)
+
+---
+
+## Native Mobile App (`apps/mobile/`)
+
+| Screen | Visual Preview (Android 15 Emulator) | Highlights |
+|---|---|---|
+| **Parent Today (`আজ`)** | ![Parent Today](docs/mobile/evidence/android-360-today-due-bn.png) | Warm atmospheric greeting & weather, conditional priority medicine card, Family Moments, Living Family Garden, AI Companion |
+| **Memories (`স্মৃতির অ্যালবাম`)** | ![Photo Memories](docs/mobile/evidence/android-360-memories-photos-bn.png) | Camera & gallery photo uploads, default-private audience with family sharing toggle, optional voice story, full-screen viewer |
+| **Family Letters (`আজকের চিঠি`)** | ![Family Letters](docs/mobile/evidence/android-360-letter-photo-detail-bn.png) | Two-way Parent ↔ Caregiver photo & voice letters with read receipts and threaded replies |
+| **Family Ludo (`পারিবারিক লুডু`)** | ![Family Ludo](docs/mobile/evidence/android-360-ludo-board-after-roll-bn.png) | Full 15×15 interactive SVG Ludo board with Computer, Local Pass-and-Play, and live Family multiplayer sync |
+| **Keyboard-Aware Sheets** | ![Keyboard Sheet](docs/mobile/evidence/android-360-keyboard-bottom-sheet.png) | App-wide IME lift, auto-hidden tab bar while typing, Back dismisses keyboard first |
+
+### Quick Install on Android
+1. Download [**`shongi-v0.1.0.apk`**](https://github.com/abir3639/Shongi-resen/raw/main/apps/mobile/artifacts/shongi-v0.1.0.apk) (or locate it in [`apps/mobile/artifacts/shongi-v0.1.0.apk`](apps/mobile/artifacts/shongi-v0.1.0.apk)).
+2. Tap the APK on your Android device (allow *Install unknown apps* if prompted), or install via ADB:
+   ```bash
+   adb install -r apps/mobile/artifacts/shongi-v0.1.0.apk
+   ```
+3. Sign in with any existing Shongi web account (`https://shongi-resen.vercel.app`) or create a new Parent / Caregiver account.
+4. **SHA-256**: `322F2D7851020631789502C427F287A488B17EEBCA6B5FC4827F80C8F74114BA`
+
+### Mobile Documentation
+- [Mobile Setup & Build Guide](docs/mobile/SETUP.md)
+- [Mobile Repair QA & Verification Report (19 Android 35 + 4 Web Proofs)](docs/mobile/MOBILE_REPAIR_QA.md)
+- [Web ↔ Mobile Parity Matrix](docs/mobile/PARITY.md)
+- [Milestone Progress Log](docs/mobile/PROGRESS.md)
+- [Release Checklist](docs/mobile/RELEASE_CHECKLIST.md)
+
+---
+
+## Repository Structure
+
+```text
+├── src/                  # Next.js 16 App Router Web PWA + shared REST/SSE API routes
+├── apps/mobile/          # Native Expo React Native mobile app (Android & iOS)
+│   └── artifacts/        # Standalone production Android APK (shongi-v0.1.0.apk)
+├── packages/shared/      # Pure TypeScript contracts, bilingual i18n, Daily Fun & Ludo rules
+├── supabase/migrations/  # PostgreSQL schema, Row Level Security (RLS), RPCs & realtime rules
+├── tests/                # Vitest backend/RLS/contract suites & Playwright E2E tests
+└── docs/                 # Production audit, mobile QA evidence & screenshots
+```
+
+---
+
+## Two Role-Separated Experiences
+
+- **Guardian (`/parent` & Mobile Parent Tabs)** — Calm, dignified daily companion for mothers and fathers: warm peach greeting & weather, conditional priority medicine action (`I took it`, `Remind me later`, `Skip`, `Undo`), Family Moments, chronological day plan, *Read my day aloud* summary, Living Veranda (`আড্ডা`) with AI Companion, Photo Memories, Family Letters, 15×15 Family Ludo & nostalgic Courtyard games, OshudhChokh AI prescription scanner, Health meals & blood sugar tracking, Shongi Bazar, and per-Guardian category sharing controls (`/connect`).
+- **Caregiver (`/caregiver` & Mobile Caregiver Tabs)** — Coordination workspace for adult children: All/Parent switcher, parent local-time & abroad timezone difference labels, read-only medicine schedules with correction history, honest 7-day summaries, private Health Vault, Bengali doctor-visit PDF reports, shared sibling tasks, two-way Family Letters & Ludo, gentle preset nudges, and prioritized multi-parent SOS handling.
 
 ---
 
