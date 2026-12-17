@@ -4,8 +4,8 @@ import React, { useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Activity,
   Bell,
+  HeartPulse,
   Languages,
   LayoutDashboard,
   LogOut,
@@ -23,9 +23,9 @@ import { useShongi } from "@/lib/store";
 
 export type CaregiverTab =
   | "overview"
-  | "activity"
-  | "alerts"
+  | "health"
   | "family"
+  | "alerts"
   | "profile";
 
 const NAV_ITEMS: {
@@ -33,9 +33,9 @@ const NAV_ITEMS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: "overview", icon: LayoutDashboard },
-  { id: "activity", icon: Activity },
-  { id: "alerts", icon: Bell },
+  { id: "health", icon: HeartPulse },
   { id: "family", icon: Users },
+  { id: "alerts", icon: Bell },
   { id: "profile", icon: User },
 ];
 
@@ -303,7 +303,9 @@ export function CaregiverShell({
                       : "bg-[#FF5900]"
                   }`}
                 >
-                  {badge}
+                  {isBn
+                    ? String(badge).replace(/[0-9]/g, (d) => "০১২৩৪৫৬৭৮৯"[Number(d)]!)
+                    : badge}
                 </span>
               )}
             </button>

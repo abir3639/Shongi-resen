@@ -49,6 +49,7 @@ import {
   type DbClient,
 } from "./db";
 import {
+  cancelStaleNotificationsForTarget,
   createAndDispatchNotification,
   getNotificationPreferences,
   listNotificationsForUser,
@@ -605,24 +606,32 @@ export async function redeemInvitation(
       );
     }
 
-    const activeMembership = await tx.queryOne<{ id: string; pool_id: string }>(
-      "SELECT id, pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active' LIMIT 1",
-      [user.id]
+    const samePoolMembership = await tx.queryOne<{ id: string; pool_id: string }>(
+      "SELECT id, pool_id FROM pool_memberships WHERE user_id = ? AND pool_id = ? AND status = 'active' LIMIT 1",
+      [user.id, inv.pool_id]
     );
+    if (samePoolMembership) {
+      throw new AuthError(
+        "You are already a member of this Family Pool.",
+        409,
+        "DUPLICATE_MEMBERSHIP"
+      );
+    }
 
-    if (activeMembership) {
-      if (activeMembership.pool_id === inv.pool_id) {
+    // Caregivers may belong to multiple households (e.g. mother in Dhaka & father in a separate household).
+    // Guardians remain scoped to one active household pool at a time.
+    if (user.role === "guardian") {
+      const otherMembership = await tx.queryOne<{ id: string; pool_id: string }>(
+        "SELECT id, pool_id FROM pool_memberships WHERE user_id = ? AND status = 'active' LIMIT 1",
+        [user.id]
+      );
+      if (otherMembership) {
         throw new AuthError(
-          "You are already a member of this Family Pool.",
+          "Leave your current Family Pool before joining another one.",
           409,
-          "DUPLICATE_MEMBERSHIP"
+          "ALREADY_IN_ANOTHER_POOL"
         );
       }
-      throw new AuthError(
-        "Leave your current Family Pool before joining another one.",
-        409,
-        "ALREADY_IN_ANOTHER_POOL"
-      );
     }
 
     const nowIso = new Date().toISOString();
@@ -1021,6 +1030,8 @@ export async function updateGuardianGrant(
     shareGames?: boolean;
     shareCheckIns?: boolean;
     shareEmergency?: boolean;
+    shareFinancial?: boolean;
+    roleTemplate?: string;
   }
 ): Promise<GuardianSharingGrant> {
   assertGuardian(guardian);
@@ -1061,17 +1072,33 @@ export async function updateGuardianGrant(
       patch.shareEmergency !== undefined
         ? Boolean(patch.shareEmergency)
         : Boolean(existing.share_emergency);
+    const nextFinancial =
+      patch.shareFinancial !== undefined
+        ? Boolean(patch.shareFinancial)
+        : Boolean((existing as Record<string, unknown>).share_financial);
+    const nextRoleTemplate =
+      patch.roleTemplate ||
+      String((existing as Record<string, unknown>).role_template || "co_caregiver");
 
     const approvedAt =
       nextStatus === "approved"
         ? existing.approved_at ?? nowIso
         : existing.approved_at;
+    const connectedSince =
+      nextStatus === "approved"
+        ? ((existing as Record<string, unknown>).connected_since_utc as string | null) ??
+          approvedAt ??
+          nowIso
+        : ((existing as Record<string, unknown>).connected_since_utc as string | null) ??
+          null;
     const revokedAt = nextStatus === "revoked" ? nowIso : null;
 
     await tx.execute(
       `UPDATE guardian_sharing_grants
        SET status = ?, share_medicines = ?, share_meals = ?, share_games = ?,
-           share_check_ins = ?, share_emergency = ?, approved_at = ?, revoked_at = ?, updated_at = ?
+           share_check_ins = ?, share_emergency = ?, share_financial = ?,
+           role_template = ?, connected_since_utc = ?,
+           approved_at = ?, revoked_at = ?, updated_at = ?
        WHERE id = ?`,
       [
         nextStatus,
@@ -1080,6 +1107,9 @@ export async function updateGuardianGrant(
         nextGames,
         nextCheck,
         nextEmerg,
+        nextFinancial,
+        nextRoleTemplate,
+        connectedSince,
         approvedAt,
         revokedAt,
         nowIso,
@@ -1677,6 +1707,18 @@ export async function performDoseAction(
       } catch {
         // Non-blocking: dose confirmation remains authoritative
       }
+    }
+
+    // Cancel stale overdue reminders when parent confirms, skips, or snoozes this dose
+    if (
+      input.action === "take" ||
+      input.action === "skip" ||
+      input.action === "snooze"
+    ) {
+      await cancelStaleNotificationsForTarget({
+        guardianId: guardian.id,
+        dedupePrefix: `overdue:${occurrence.id}:`,
+      });
     }
 
     const caregivers = await getApprovedCaregiversForGuardian(

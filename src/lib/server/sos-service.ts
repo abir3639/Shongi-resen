@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
 import type {
+  SosCoordinationEvent,
+  SosCoordinationEventType,
+} from "@/lib/domain/caregiver-types";
+import type {
   AuthProfile,
   CaregiverNudge,
   SosAcknowledgement,
@@ -81,6 +85,34 @@ interface SosIncidentRow extends Record<string, unknown> {
   allergies_snapshot: unknown;
   active_meds_snapshot: unknown;
   notified_recipient_count: number;
+  active_responder_id?: string | null;
+}
+
+async function recordSosEvent(
+  db: DbClient,
+  input: {
+    incidentId: string;
+    actorId: string;
+    eventType: SosCoordinationEventType;
+    note?: string;
+    targetUserId?: string | null;
+    createdAtUtc?: string;
+  }
+): Promise<void> {
+  await db.execute(
+    `INSERT INTO sos_coordination_events (
+      id, incident_id, actor_id, event_type, note, target_user_id, created_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      crypto.randomUUID(),
+      input.incidentId,
+      input.actorId,
+      input.eventType,
+      (input.note ?? "").trim().slice(0, 280),
+      input.targetUserId ?? null,
+      input.createdAtUtc ?? new Date().toISOString(),
+    ]
+  );
 }
 
 async function hydrateSosIncident(
@@ -140,6 +172,54 @@ async function hydrateSosIncident(
     [row.id]
   );
 
+  const coordRows = await db
+    .queryAll<{
+      id: string;
+      incident_id: string;
+      actor_id: string;
+      actor_name: string;
+      actor_relationship: string;
+      event_type: SosCoordinationEventType;
+      note: string;
+      target_user_id: string | null;
+      target_user_name: string | null;
+      created_at_utc: string;
+    }>(
+      `SELECT e.*,
+              a.full_name AS actor_name,
+              a.relationship_label AS actor_relationship,
+              t.full_name AS target_user_name
+       FROM sos_coordination_events e
+       JOIN profiles a ON a.id = e.actor_id
+       LEFT JOIN profiles t ON t.id = e.target_user_id
+       WHERE e.incident_id = ?
+       ORDER BY e.created_at_utc ASC`,
+      [row.id]
+    )
+    .catch(() => []);
+
+  let activeResponderName: string | null = null;
+  if (row.active_responder_id) {
+    const resp = await db.queryOne<{ full_name: string }>(
+      "SELECT full_name FROM profiles WHERE id = ?",
+      [row.active_responder_id]
+    );
+    activeResponderName = resp?.full_name ?? null;
+  }
+
+  const coordinationEvents: SosCoordinationEvent[] = coordRows.map((c) => ({
+    id: c.id,
+    incidentId: c.incident_id,
+    actorId: c.actor_id,
+    actorName: c.actor_name,
+    actorRelationship: c.actor_relationship,
+    eventType: c.event_type,
+    note: c.note,
+    targetUserId: c.target_user_id,
+    targetUserName: c.target_user_name,
+    createdAtUtc: c.created_at_utc,
+  }));
+
   return {
     id: row.id,
     guardianId: row.guardian_id,
@@ -159,6 +239,9 @@ async function hydrateSosIncident(
       { label: string; genericName: string; dosage: string }[]
     >(row.active_meds_snapshot, []),
     notifiedRecipientCount: Number(row.notified_recipient_count),
+    activeResponderId: row.active_responder_id ?? null,
+    activeResponderName,
+    coordinationEvents,
     latestLocation: locRow
       ? {
           id: locRow.id,
@@ -404,6 +487,14 @@ export async function triggerSosIncident(
           recipients.length,
         ]
       );
+
+      await recordSosEvent(tx, {
+        incidentId,
+        actorId: guardian.id,
+        eventType: "created",
+        note: input.isTest ? "Test mode SOS created" : "Emergency SOS triggered",
+        createdAtUtc: nowIso,
+      });
 
       const createdIncident = await getSosIncidentById(incidentId, tx);
       return {
@@ -661,6 +752,16 @@ export async function acknowledgeSosIncident(
     ]
   );
 
+  // Record coordination event alongside acknowledgement (real identity always preserved)
+  const db = await getDbClient();
+  await recordSosEvent(db, {
+    incidentId,
+    actorId: caregiver.id,
+    eventType: "acknowledged",
+    note: input.note || ackStatus,
+    createdAtUtc: nowIso,
+  });
+
   // Acknowledgement alone MUST NOT close the incident!
   const recipients = await getEmergencyRecipients(inc.guardian_id);
   await publishRealtimeEvent(
@@ -716,6 +817,13 @@ export async function cancelSosIncident(
     "UPDATE sos_incidents SET status = 'cancelled', cancelled_at_utc = ? WHERE id = ?",
     [nowIso, incidentId]
   );
+  await recordSosEvent(await getDbClient(), {
+    incidentId,
+    actorId: guardian.id,
+    eventType: "cancelled",
+    note: "Cancelled by parent",
+    createdAtUtc: nowIso,
+  });
   // Immediately purge temporary live GPS coordinates on cancellation
   await dbExecute("DELETE FROM sos_location_samples WHERE incident_id = ?", [
     incidentId,
@@ -788,6 +896,13 @@ export async function resolveSosIncident(
     "UPDATE sos_incidents SET status = 'resolved', resolved_at_utc = ?, resolved_by = ? WHERE id = ?",
     [nowIso, actor.id, incidentId]
   );
+  await recordSosEvent(await getDbClient(), {
+    incidentId,
+    actorId: actor.id,
+    eventType: "resolved",
+    note: "Marked resolved",
+    createdAtUtc: nowIso,
+  });
   // Stop & expire precise location retention once resolved
   await dbExecute("DELETE FROM sos_location_samples WHERE incident_id = ?", [
     incidentId,
@@ -815,6 +930,146 @@ export async function resolveSosIncident(
   return (await getSosIncidentById(incidentId))!;
 }
 
+/**
+ * Atomic multi-sibling SOS coordination:
+ * - responder_accepted: compare-and-set active_responder_id so competing siblings cannot overwrite each other!
+ * - contact_attempt / confirmed_contact / local_help_requested: timestamped audit events
+ * - handover_requested / handover_accepted: explicit responder transfer with full event history
+ */
+export async function coordinateSosIncident(
+  caregiver: AuthProfile,
+  incidentId: string,
+  input: {
+    action:
+      | "responder_accepted"
+      | "contact_attempt"
+      | "confirmed_contact"
+      | "local_help_requested"
+      | "handover_requested"
+      | "handover_accepted";
+    note?: string;
+    targetUserId?: string | null;
+  }
+): Promise<SosIncident> {
+  if (caregiver.role !== "caregiver") {
+    throw new AuthError("Only approved Caregivers can coordinate SOS responses.", 403);
+  }
+
+  const nowIso = new Date().toISOString();
+
+  const guardianId = await dbTransaction(async (tx) => {
+    const inc = await tx.queryOne<{
+      id: string;
+      guardian_id: string;
+      status: string;
+      is_test: number | boolean;
+      active_responder_id: string | null;
+    }>("SELECT * FROM sos_incidents WHERE id = ?", [incidentId]);
+
+    if (!inc || inc.is_test) {
+      throw new AuthError("SOS incident not found.", 404);
+    }
+    if (inc.status !== "active") {
+      throw new AuthError("This SOS incident is no longer active.", 409);
+    }
+
+    const hasGrant = await tx.queryOne<Record<string, unknown>>(
+      `SELECT 1 AS ok FROM guardian_sharing_grants g
+       JOIN pool_memberships gm ON gm.pool_id = g.pool_id AND gm.user_id = g.guardian_id AND gm.status = 'active'
+       JOIN pool_memberships cm ON cm.pool_id = g.pool_id AND cm.user_id = g.caregiver_id AND cm.status = 'active'
+       WHERE g.guardian_id = ? AND g.caregiver_id = ? AND g.status = 'approved' AND g.share_emergency = TRUE`,
+      [inc.guardian_id, caregiver.id]
+    );
+    if (!hasGrant) {
+      throw new AuthError("Emergency sharing consent required.", 403);
+    }
+
+    if (input.action === "responder_accepted") {
+      // Atomic compare-and-set: only claim if currently unassigned or already owned by self
+      if (inc.active_responder_id && inc.active_responder_id !== caregiver.id) {
+        const currentOwner = await tx.queryOne<{ full_name: string }>(
+          "SELECT full_name FROM profiles WHERE id = ?",
+          [inc.active_responder_id]
+        );
+        throw new AuthError(
+          `${currentOwner?.full_name || "Another family member"} is already leading this SOS response. Use Handover if taking over.`,
+          409,
+          "RESPONDER_ALREADY_ASSIGNED"
+        );
+      }
+
+      const upd = await tx.execute(
+        `UPDATE sos_incidents
+         SET active_responder_id = ?
+         WHERE id = ? AND status = 'active'
+           AND (active_responder_id IS NULL OR active_responder_id = ?)`,
+        [caregiver.id, incidentId, caregiver.id]
+      );
+      if (upd.rowCount === 0) {
+        throw new AuthError(
+          "Another responder accepted this SOS just moments ago.",
+          409,
+          "RESPONDER_ALREADY_ASSIGNED"
+        );
+      }
+
+      await tx.execute(
+        `INSERT INTO sos_acknowledgements (id, incident_id, caregiver_id, status, note, created_at_utc)
+         VALUES (?, ?, ?, 'responding', ?, ?)
+         ON CONFLICT (incident_id, caregiver_id) DO UPDATE SET
+           status = 'responding', note = excluded.note`,
+        [
+          crypto.randomUUID(),
+          incidentId,
+          caregiver.id,
+          (input.note ?? "Leading response").trim(),
+          nowIso,
+        ]
+      );
+    } else if (input.action === "handover_accepted") {
+      await tx.execute(
+        "UPDATE sos_incidents SET active_responder_id = ? WHERE id = ? AND status = 'active'",
+        [caregiver.id, incidentId]
+      );
+      await tx.execute(
+        `INSERT INTO sos_acknowledgements (id, incident_id, caregiver_id, status, note, created_at_utc)
+         VALUES (?, ?, ?, 'responding', ?, ?)
+         ON CONFLICT (incident_id, caregiver_id) DO UPDATE SET
+           status = 'responding', note = excluded.note`,
+        [
+          crypto.randomUUID(),
+          incidentId,
+          caregiver.id,
+          (input.note ?? "Took over response").trim(),
+          nowIso,
+        ]
+      );
+    }
+
+    await recordSosEvent(tx, {
+      incidentId,
+      actorId: caregiver.id,
+      eventType: input.action,
+      note: input.note,
+      targetUserId: input.targetUserId ?? null,
+      createdAtUtc: nowIso,
+    });
+
+    return inc.guardian_id;
+  });
+
+  const recipients = await getEmergencyRecipients(guardianId);
+  await publishRealtimeEvent([...recipients, guardianId], "sos_coordinated", {
+    incidentId,
+    guardianId,
+    actorId: caregiver.id,
+    actorName: caregiver.fullName,
+    action: input.action,
+  });
+
+  return (await getSosIncidentById(incidentId))!;
+}
+
 export async function sendCaregiverNudge(
   caregiver: AuthProfile,
   input: { guardianId: string; presetKey: NudgePresetKey }
@@ -823,8 +1078,11 @@ export async function sendCaregiverNudge(
     throw new AuthError("Only Caregivers can send gentle nudges.", 403);
   }
 
-  const grant = await dbQueryOne<{ pool_id: string }>(
-    `SELECT g.pool_id
+  const grant = await dbQueryOne<{
+    pool_id: string;
+    parent_facing_nickname: string | null;
+  }>(
+    `SELECT g.pool_id, g.parent_facing_nickname
      FROM guardian_sharing_grants g
      JOIN pool_memberships gm ON gm.pool_id = g.pool_id AND gm.user_id = g.guardian_id AND gm.status = 'active'
      JOIN pool_memberships cm ON cm.pool_id = g.pool_id AND cm.user_id = g.caregiver_id AND cm.status = 'active'
@@ -837,6 +1095,8 @@ export async function sendCaregiverNudge(
       403
     );
   }
+  const parentFacingName =
+    (grant.parent_facing_nickname ?? "").trim() || caregiver.displayName;
 
   // Rate limit nudges per caregiver->guardian pair (max 3 per hour)
   const rl = await checkRateLimit(
@@ -917,8 +1177,8 @@ export async function sendCaregiverNudge(
       recipientId: input.guardianId,
       category: "nudges",
       priority: "routine",
-      titleEn: `Message from ${caregiver.displayName}`,
-      titleBn: `${caregiver.displayName}-এর বার্তা`,
+      titleEn: `${parentFacingName} sent you a message`,
+      titleBn: `${parentFacingName} আপনাকে একটি বার্তা পাঠিয়েছেন`,
       bodyEn: preset.en,
       bodyBn: preset.bn,
       deepLink: "/parent",

@@ -1,3 +1,9 @@
+import type {
+  NotificationEventMatrix,
+  NotificationPreset,
+  SosCoordinationEvent,
+} from "./caregiver-types";
+
 export type UserRole = "guardian" | "caregiver";
 export type AppLanguage = "en" | "bn";
 
@@ -276,6 +282,9 @@ export interface SosIncident {
   latestLocation: SosLocationSample | null;
   latestHeartRate: SosHeartRateSample | null;
   acknowledgements: SosAcknowledgement[];
+  activeResponderId?: string | null;
+  activeResponderName?: string | null;
+  coordinationEvents?: SosCoordinationEvent[];
 }
 
 export interface AppNotification {
@@ -293,7 +302,11 @@ export interface AppNotification {
     | "fun"
     | "letters"
     | "ludo"
-    | "adda";
+    | "adda"
+    | "appointments"
+    | "refills"
+    | "tasks"
+    | "system_test";
   priority: "urgent" | "routine";
   titleEn: string;
   titleBn: string;
@@ -313,6 +326,11 @@ export interface NotificationPreference {
   quietHoursEnabled: boolean;
   quietStartHhmm: string;
   quietEndHhmm: string;
+  preset?: NotificationPreset;
+  eventMatrix?: NotificationEventMatrix;
+  emergencyBypassQuiet?: boolean;
+  digestTimeHhmm?: string;
+  travelTimezone?: string;
 }
 
 export interface GuardianTodayPayload {

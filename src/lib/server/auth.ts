@@ -739,9 +739,10 @@ export async function updateProfileLocal(
       : existing.timezone;
   const nextPhone =
     patch.phone !== undefined ? patch.phone.trim() : existing.phone;
+  // Never forge verified_phone_at on phone edits — clear until authoritatively verified
   const nextPhoneVerifiedAt =
-    patch.phone !== undefined && nextPhone && nextPhone !== existing.phone
-      ? nowIso
+    patch.phone !== undefined && nextPhone !== existing.phone
+      ? null
       : existing.verified_phone_at;
   const nextOnboarding =
     patch.onboardingCompleted !== undefined

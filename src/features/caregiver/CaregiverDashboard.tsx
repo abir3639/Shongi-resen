@@ -1,16 +1,18 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Activity,
   AlertCircle,
+  ArrowLeft,
   Bell,
   Clock,
   Gamepad2,
   HeartHandshake,
   Lock,
+  Mic,
   Phone,
   Pill,
   Plus,
@@ -22,6 +24,14 @@ import {
 import { CaregiverChoiceIllustration } from "@/components/illustrations/BrandArtwork";
 import { SlidingTrack } from "@/components/kivo/SlidingTrack";
 import { Modal } from "@/components/ui/Modal";
+import { toBanglaDigits } from "@/lib/bengali-calendar";
+import {
+  evaluateParentStatus,
+  formatDualTimezoneDates,
+  formatLastSyncedLabel,
+  pickPrioritizedNextAction,
+} from "@/lib/caregiver-status";
+import type { CaregiverProfileBundle } from "@/lib/domain/caregiver-types";
 import type {
   CaregiverParentSummary,
   DoseCorrection,
@@ -37,21 +47,18 @@ import {
   formatTimezoneDiffLabel,
   isGameActivelyPlaying,
 } from "@/lib/timezone";
-import { FamilyGardenCard } from "@/features/today/FamilyGardenCard";
 import { FamilyMomentsCard } from "@/features/today/FamilyMomentsCard";
-import { resolveDayPeriod } from "@/features/today/TodayGreeting";
-import { TodaysMemoryFrame } from "@/features/today/TodaysMemoryFrame";
 import { useTodayHub } from "@/features/today/useTodayHub";
 import { CaregiverMedicinesSection } from "@/features/medicines/CaregiverMedicinesSection";
-import { CaregiverFamilyConnectionSection } from "@/features/adda/CaregiverFamilyConnectionSection";
+import { CaregiverAlertsView } from "./CaregiverAlertsView";
+import { CaregiverFamilyView } from "./CaregiverFamilyView";
+import { CaregiverFirstUseCard } from "./CaregiverFirstUseCard";
+import { CaregiverHealthTab } from "./CaregiverHealthTab";
+import { CaregiverInsightsPanel } from "./CaregiverInsightsPanel";
+import { CaregiverProfileView } from "./CaregiverProfileView";
 import { CaregiverShell, type CaregiverTab } from "./CaregiverShell";
 import { CaregiverSosPanel } from "./CaregiverSosPanel";
-import {
-  CaregiverActivityTab,
-  CaregiverAlertsTab,
-  CaregiverFamilyTab,
-  CaregiverProfileTab,
-} from "./CaregiverTabsSecondary";
+import { CaregiverActivityTab } from "./CaregiverTabsSecondary";
 
 type InspectedRecord =
   | {
@@ -65,16 +72,29 @@ type InspectedRecord =
 
 export function CaregiverDashboard({
   activeTab,
+  selectedParentFromUrl = "all",
+  showAllActivityFromUrl = false,
+  initialActivityFilter = "all",
   onSelectTab,
+  onSelectParentUrl,
+  onToggleAllActivityUrl,
+  onActivityFilterChange,
 }: {
   activeTab: CaregiverTab;
+  selectedParentFromUrl?: string;
+  showAllActivityFromUrl?: boolean;
+  initialActivityFilter?: string;
   onSelectTab: (tab: CaregiverTab) => void;
+  onSelectParentUrl?: (parentId: string) => void;
+  onToggleAllActivityUrl?: (show: boolean) => void;
+  onActivityFilterChange?: (filter: string) => void;
 }) {
   const router = useRouter();
   const {
     sessionProfile,
     caregiverData,
     syncStatus,
+    lastSyncedAt,
     refreshSessionAndData,
     acknowledgeSos,
     resolveSos,
@@ -85,17 +105,45 @@ export function CaregiverDashboard({
     hub: todayHub,
     sendMoment,
     patchMoment,
-    uploadMemory,
-    patchMemory,
-    removeMemory,
   } = useTodayHub();
 
-  const [selectedParentId, setSelectedParentId] = useState<string>("all");
+  const [selectedParentId, setSelectedParentId] = useState<string>(
+    selectedParentFromUrl || "all"
+  );
+  const [profileBundle, setProfileBundle] =
+    useState<CaregiverProfileBundle | null>(null);
   const [nowMs, setNowMs] = useState<number>(0);
   const [inspected, setInspected] = useState<InspectedRecord | null>(null);
   const [nudgeBusyKey, setNudgeBusyKey] = useState<string | null>(null);
   const [nudgeFeedback, setNudgeFeedback] = useState<string | null>(null);
   const [nudgeError, setNudgeError] = useState<string | null>(null);
+  const parentFetchAbortRef = useRef<AbortController | null>(null);
+
+  // Sync parent selection from URL without calling synchronous setState in effect
+  useEffect(() => {
+    const next = selectedParentFromUrl || "all";
+    const tId = setTimeout(() => {
+      setSelectedParentId((cur) => (cur === next ? cur : next));
+    }, 0);
+    return () => clearTimeout(tId);
+  }, [selectedParentFromUrl]);
+
+  // Fetch profile bundle once for first-use setup checklist awareness
+  useEffect(() => {
+    let active = true;
+    const tId = setTimeout(() => {
+      void fetch("/api/caregiver/profile", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: CaregiverProfileBundle | null) => {
+          if (active && data) setProfileBundle(data);
+        })
+        .catch(() => {});
+    }, 0);
+    return () => {
+      active = false;
+      clearTimeout(tId);
+    };
+  }, [caregiverData?.serverTimestampUtc]);
 
   // Unconnected Caregiver actions
   const [creatingPool, setCreatingPool] = useState(false);
@@ -191,15 +239,21 @@ export function CaregiverDashboard({
 
   async function handleSelectParent(parentId: string) {
     setSelectedParentId(parentId);
-    // Request scoped overview to ensure server-side filter consistency
+    setNudgeFeedback(null);
+    setNudgeError(null);
+    onSelectParentUrl?.(parentId);
+    // Cancel any previous parent-scoped fetch to avoid stale responses overriding state
+    parentFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    parentFetchAbortRef.current = controller;
     try {
       const url =
         parentId === "all"
           ? "/api/caregiver/overview"
           : `/api/caregiver/overview?parent=${encodeURIComponent(parentId)}`;
-      await fetch(url);
+      await fetch(url, { signal: controller.signal });
     } catch {
-      // handled gracefully by reactive state
+      // aborted or handled gracefully by reactive state
     }
   }
 
@@ -286,6 +340,52 @@ export function CaregiverDashboard({
         ? "আজ"
         : "Today";
 
+  const nowDate = nowMs > 0 ? new Date(nowMs) : new Date(caregiverData.serverTimestampUtc);
+  const firstVisibleParent = visibleParents[0] ?? caregiverData.parents[0] ?? null;
+  const dualTz = firstVisibleParent
+    ? formatDualTimezoneDates(
+        nowDate,
+        caregiverTz,
+        firstVisibleParent.guardian.timezone,
+        lang
+      )
+    : null;
+  const prioritizedNextAction = pickPrioritizedNextAction({
+    summaries: visibleParents,
+    activeSosIncidents: caregiverData.activeSosIncidents,
+    syncStatus,
+    now: nowDate,
+  });
+
+  async function handleCoordinateSos(
+    incidentId: string,
+    action:
+      | "responder_accepted"
+      | "contact_attempt"
+      | "confirmed_contact"
+      | "local_help_requested"
+      | "handover_requested"
+      | "handover_accepted",
+    note?: string
+  ) {
+    const res = await fetch(`/api/sos/${incidentId}/coordinate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, note }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) {
+      throw new Error(
+        data.error ||
+          (isBn ? "সমন্বয় সংরক্ষণ করা যায়নি।" : "Could not save SOS update.")
+      );
+    }
+    await refreshSessionAndData();
+    notify(
+      isBn ? "SOS সমন্বয় আপডেট হয়েছে।" : "SOS coordination updated for family."
+    );
+  }
+
   return (
     <CaregiverShell activeTab={activeTab} onSelectTab={onSelectTab}>
       <div className="space-y-6">
@@ -299,18 +399,25 @@ export function CaregiverDashboard({
             <h1 className="text-[clamp(1.75rem,3.6vw,2.6rem)] font-normal tracking-[-0.04em] text-[#191919] leading-[1.08] mt-1">
               {activeTab === "overview"
                 ? isBn
-                  ? "এখন কি কারও সাহায্য প্রয়োজন?"
-                  : "Does anyone need you right now?"
+                  ? `শুভ সময়, ${sessionProfile?.displayName || ""}`
+                  : `Hello, ${sessionProfile?.displayName || ""}`
                 : dict.caregiverNav[activeTab]}
             </h1>
-            <p className="text-xs sm:text-sm text-[#626262] mt-1">
-              {todayLabel} · {caregiverTz}
+            <p
+              data-testid="caregiver-dual-timezone"
+              className="text-xs sm:text-sm text-[#626262] mt-1"
+            >
+              {dualTz
+                ? isBn
+                  ? dualTz.labelBn
+                  : dualTz.labelEn
+                : `${todayLabel} · ${caregiverTz}`}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Sliding Parent Switcher */}
-            {availableParents.length > 0 && (
+            {/* Sliding Parent Switcher (hidden on Profile where My Parents shows all links) */}
+            {availableParents.length > 0 && activeTab !== "profile" && (
               <SlidingTrack
                 variant="header-rail"
                 roleMode="tablist"
@@ -336,7 +443,7 @@ export function CaregiverDashboard({
               <span>
                 {unreadCount > 0
                   ? isBn
-                    ? `${unreadCount}টি নতুন বিজ্ঞপ্তি`
+                    ? `${toBanglaDigits(unreadCount)}টি নতুন বিজ্ঞপ্তি`
                     : `${unreadCount} unread`
                   : isBn
                     ? "বিজ্ঞপ্তি"
@@ -349,37 +456,90 @@ export function CaregiverDashboard({
         {/* Active SOS Priority Panel: ALWAYS visible for all emergency-approved parents */}
         <CaregiverSosPanel
           incidents={caregiverData.activeSosIncidents}
+          currentUserId={sessionProfile?.id ?? ""}
+          caregiverTz={caregiverTz}
           lang={lang}
           nowMs={nowMs}
           onAcknowledge={async (id) => {
             await acknowledgeSos(id);
           }}
+          onCoordinate={handleCoordinateSos}
           onResolve={async (id) => {
             await resolveSos(id);
           }}
         />
 
         {/* Secondary Tabs */}
-        {activeTab === "activity" && (
-          <CaregiverActivityTab
-            payload={filteredPayload}
+        {activeTab === "health" && (
+          <CaregiverHealthTab
+            payload={caregiverData}
+            selectedParentId={effectiveSelectedId}
+            onSelectParent={(id) => void handleSelectParent(id)}
+            lang={lang}
+            caregiverTz={caregiverTz}
+            nowMs={nowMs}
+            onInspect={setInspected}
+          />
+        )}
+        {activeTab === "alerts" && (
+          <CaregiverAlertsView payload={caregiverData} lang={lang} />
+        )}
+        {activeTab === "family" && (
+          <CaregiverFamilyView
+            payload={caregiverData}
+            selectedParentId={effectiveSelectedId}
             lang={lang}
             caregiverTz={caregiverTz}
           />
         )}
-        {activeTab === "alerts" && (
-          <CaregiverAlertsTab payload={caregiverData} lang={lang} />
-        )}
-        {activeTab === "family" && (
-          <CaregiverFamilyTab payload={caregiverData} lang={lang} />
-        )}
         {activeTab === "profile" && (
-          <CaregiverProfileTab payload={caregiverData} lang={lang} />
+          <CaregiverProfileView
+            payload={caregiverData}
+            lang={lang}
+            nowMs={nowMs}
+            onSelectTab={onSelectTab}
+          />
         )}
 
         {/* Overview Tab */}
         {activeTab === "overview" && (
           <>
+            {/* Expanded Full Activity Timeline (embedded inside Overview; supports legacy /caregiver?tab=activity links!) */}
+            {showAllActivityFromUrl ? (
+              <div
+                id="caregiver-activity-timeline"
+                data-testid="caregiver-expanded-activity"
+                className="space-y-4"
+              >
+                <button
+                  type="button"
+                  onClick={() => onToggleAllActivityUrl?.(false)}
+                  className="min-h-11 px-4 rounded-[14px] bg-[#F4F4F4] hover:bg-[#EAEAEA] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="h-4 w-4 text-[#FF5900]" />
+                  <span>
+                    {isBn ? "সারসংক্ষেপে ফিরে যান" : "Back to Overview"}
+                  </span>
+                </button>
+                <CaregiverActivityTab
+                  payload={filteredPayload}
+                  lang={lang}
+                  caregiverTz={caregiverTz}
+                  initialFilter={initialActivityFilter}
+                  onFilterChange={onActivityFilterChange}
+                />
+              </div>
+            ) : (
+              <>
+                <CaregiverFirstUseCard
+                  payload={caregiverData}
+                  bundle={profileBundle}
+                  lang={lang}
+                  onSelectTab={onSelectTab}
+                  onSendFirstGreeting={async (guardianId) => {
+                    await handleSendNudge(guardianId, "check_in");
+                  }}
+                />
             {/* Unconnected Caregiver Screen */}
             {!caregiverData.pool && (
               <section className="bg-surface rounded-[24px] border border-border-soft p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
@@ -501,36 +661,105 @@ export function CaregiverDashboard({
             {/* Connected Parents Overview */}
             {availableParents.length > 0 && (
               <div className="space-y-6">
-                {/* Compact Summary Cards in All view */}
+                {/* One Prioritized Next Action (deduplicated when post-link first greeting is already shown) */}
+                {prioritizedNextAction &&
+                  prioritizedNextAction.kind !== "sos" &&
+                  !(
+                    prioritizedNextAction.kind === "warm_checkin" &&
+                    !caregiverData.parents.some((p) => p.nudges.length > 0)
+                  ) && (
+                    <section
+                      aria-label={isBn ? "পরবর্তী করণীয়" : "Next suggested action"}
+                      data-testid="caregiver-next-action"
+                      className="rounded-[24px] bg-[#FFF7F1] border border-[#F3D9C4] p-5 flex flex-wrap items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1 max-w-2xl">
+                        <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#C84400]">
+                          {isBn ? "এই মুহূর্তে করণীয়" : "Suggested next action"}
+                        </p>
+                        <h2 className="text-lg sm:text-xl font-semibold text-[#191919]">
+                          {isBn
+                            ? prioritizedNextAction.titleBn
+                            : prioritizedNextAction.titleEn}
+                        </h2>
+                        <p className="text-xs sm:text-sm text-[#4D4D4D]">
+                          {isBn
+                            ? prioritizedNextAction.descBn
+                            : prioritizedNextAction.descEn}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleSendNudge(
+                            prioritizedNextAction.guardianId,
+                            prioritizedNextAction.kind === "overdue_med"
+                              ? "medicine_gentle"
+                              : prioritizedNextAction.kind === "awaiting_meal"
+                                ? "water_meal"
+                                : "check_in"
+                          )
+                        }
+                        className="kivo-primary-cta min-h-12 px-5 rounded-[14px] text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                      >
+                        <Send className="h-4 w-4" />
+                        <span>
+                          {isBn
+                            ? prioritizedNextAction.ctaBn
+                            : prioritizedNextAction.ctaEn}
+                        </span>
+                      </button>
+                    </section>
+                  )}
+
+                {/* Compact Summary Cards (separate Last Check-in vs Last Synced + deterministic status precedence) */}
                 {effectiveSelectedId === "all" && (
                   <section
                     aria-label={isBn ? "অভিভাবকদের সংক্ষিপ্ত অবস্থা" : "Connected parent summaries"}
                     className="grid grid-cols-1 xl:grid-cols-2 gap-4"
                   >
                     {visibleParents.map((p) => {
-                      const tzDiff = formatTimezoneDiffLabel(
+                      const parentSos =
+                        caregiverData.activeSosIncidents.find(
+                          (s) => s.guardianId === p.guardian.id
+                        ) ?? null;
+                      const statusEval = evaluateParentStatus({
+                        summary: p,
+                        activeSosForParent: parentSos,
+                        syncStatus,
+                        now: nowDate,
+                      });
+                      const syncedAt =
+                        lastSyncedAt ?? caregiverData.serverTimestampUtc;
+                      const syncedText = formatLastSyncedLabel(
+                        syncedAt,
                         p.guardian.timezone,
+                        lang
+                      );
+                      const parentDualTz = formatDualTimezoneDates(
+                        nowDate,
                         caregiverTz,
+                        p.guardian.timezone,
                         lang
                       );
                       const doseCount = p.doses?.length ?? 0;
                       const confirmedCount =
                         p.doses?.filter((d) => d.derivedState === "confirmed")
                           .length ?? 0;
-                      const dueOrOverdueCount =
-                        p.doses?.filter(
-                          (d) =>
-                            d.derivedState === "overdue" ||
-                            d.derivedState === "upcoming"
-                        ).length ?? 0;
-                      const nextUpcoming = p.doses?.find(
-                        (d) => d.derivedState === "upcoming"
-                      );
+                      const statusChipClass =
+                        statusEval.tone === "danger"
+                          ? "bg-[#FDECEC] text-[#C62828] border border-[#F5C2C2]"
+                          : statusEval.tone === "warning"
+                            ? "bg-[#FFF6E5] text-[#7A4F01] border border-[#E6CE9A]"
+                            : statusEval.tone === "accent"
+                              ? "bg-[#FFF1E6] text-[#C84400] border border-[#F3D9C4]"
+                              : "bg-[#F4F4F4] text-[#4D4D4D] border border-[#EAEAEA]";
 
                       return (
                         <article
                           key={p.guardian.id}
-                          className="kivo-peach-bloom rounded-[24px] border border-[#EAEAEA] p-5 space-y-3 shadow-[0_4px_18px_rgba(25,25,25,0.03)]"
+                          data-testid={`parent-summary-card-${p.guardian.id}`}
+                          className="kivo-peach-bloom rounded-[24px] border border-[#EAEAEA] p-5 space-y-3.5 shadow-[0_4px_18px_rgba(25,25,25,0.03)]"
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex items-center gap-3 min-w-0">
@@ -551,74 +780,111 @@ export function CaregiverDashboard({
                                   </span>
                                 </h2>
                                 <p className="text-xs text-[#626262]">
-                                  {nowMs > 0
-                                    ? formatTimeInTimezone(
-                                        new Date(nowMs).toISOString(),
-                                        p.guardian.timezone,
-                                        lang
-                                      )
-                                    : p.guardian.localDate}{" "}
-                                  ({p.guardian.timezone})
-                                  {tzDiff ? ` · ${tzDiff}` : ""}
+                                  {isBn
+                                    ? parentDualTz.labelBn
+                                    : parentDualTz.labelEn}
                                 </p>
                               </div>
                             </div>
 
-                            {p.guardian.phone && (
+                            <span
+                              className={`px-3 py-1 rounded-full text-[11px] font-extrabold shrink-0 ${statusChipClass}`}
+                            >
+                              {isBn ? statusEval.badgeBn : statusEval.badgeEn}
+                            </span>
+                          </div>
+
+                          {/* Status headline + Separate Last Check-in vs Last Synced */}
+                          <div className="kivo-stipple rounded-[18px] border border-[#EAEAEA] px-3.5 py-3 text-xs sm:text-sm space-y-1.5">
+                            <p className="font-bold text-[#191919]">
+                              {isBn
+                                ? statusEval.headlineBn
+                                : statusEval.headlineEn}
+                            </p>
+                            <p className="text-xs text-[#626262]">
+                              <strong className="text-[#191919]">
+                                {isBn ? "সর্বশেষ নিশ্চিত খোঁজ:" : "Last actual check-in:"}
+                              </strong>{" "}
+                              {p.lastConfirmedActivityAt
+                                ? `${isBn ? p.lastConfirmedActivityLabelBn : p.lastConfirmedActivityLabelEn} · ${formatTimeInTimezone(
+                                    p.lastConfirmedActivityAt,
+                                    p.guardian.timezone,
+                                    lang
+                                  )}`
+                                : isBn
+                                  ? "আজ এখনো নিশ্চিত কোনো খোঁজ নেই"
+                                  : "No confirmed check-in yet today"}
+                            </p>
+                            <p className="text-[11px] text-[#727272]">
+                              {syncedText}
+                              {p.grant.shareMedicines && doseCount > 0
+                                ? isBn
+                                  ? ` · ওষুধ ${confirmedCount}/${doseCount}`
+                                  : ` · Medicines ${confirmedCount}/${doseCount}`
+                                : ""}
+                            </p>
+                          </div>
+
+                          {/* Direct Actions: Call (or Request Phone), Voice, Gentle Reminder, View Day */}
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {p.guardian.phone ? (
                               <a
                                 href={safeTelHref(p.guardian.phone)}
-                                className="min-h-11 px-3.5 rounded-[12px] bg-white border border-[#EAEAEA] text-xs font-bold text-[#191919] hover:border-[#FF5900] inline-flex items-center gap-1.5 shrink-0"
+                                className="min-h-11 px-3.5 rounded-[12px] bg-white border border-[#EAEAEA] text-xs font-bold text-[#191919] hover:border-[#FF5900] inline-flex items-center gap-1.5"
                               >
                                 <Phone className="h-3.5 w-3.5 text-[#FF5900]" />
                                 <span>{dict.caregiver.callParent}</span>
                               </a>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleSendNudge(
+                                    p.guardian.id,
+                                    "call_soon"
+                                  )
+                                }
+                                className="min-h-11 px-3.5 rounded-[12px] bg-[#FFF6E5] border border-[#E6CE9A] text-xs font-bold text-[#5C3D00] inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Phone className="h-3.5 w-3.5" />
+                                <span>
+                                  {isBn ? "ফোন নম্বর চান" : "Request phone #"}
+                                </span>
+                              </button>
                             )}
-                          </div>
 
-                          <div className="kivo-stipple rounded-[18px] border border-[#EAEAEA] px-3.5 py-2.5 text-xs sm:text-sm space-y-1">
-                            <p className="font-bold text-[#191919]">
-                              {isBn
-                                ? p.lastConfirmedActivityLabelBn
-                                : p.lastConfirmedActivityLabelEn}
-                            </p>
-                            {p.grant.shareMedicines && doseCount > 0 && (
-                              <p className="text-[#626262]">
-                                {isBn
-                                  ? `${doseCount}টির মধ্যে ${confirmedCount}টি ডোজ নিশ্চিত`
-                                  : `${confirmedCount} of ${doseCount} doses confirmed`}
-                                {nextUpcoming
-                                  ? isBn
-                                    ? ` · পরবর্তী ${formatTimeInTimezone(
-                                        nextUpcoming.scheduledForUtc,
-                                        p.guardian.timezone,
-                                        "bn"
-                                      )}`
-                                    : ` · next at ${formatTimeInTimezone(
-                                        nextUpcoming.scheduledForUtc,
-                                        p.guardian.timezone,
-                                        "en"
-                                      )}`
-                                  : ""}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="text-[#626262] font-semibold">
-                              {dueOrOverdueCount > 0
-                                ? isBn
-                                  ? `${dueOrOverdueCount}টি ডোজ বাকি`
-                                  : `${dueOrOverdueCount} dose(s) remaining today`
-                                : isBn
-                                  ? "সর্বশেষ অবস্থা আপ-টু-ডেট"
-                                  : "Feed synced"}
-                            </span>
                             <button
                               type="button"
-                              onClick={() => void handleSelectParent(p.guardian.id)}
-                              className="font-bold text-[#C84400] hover:underline cursor-pointer"
+                              onClick={() => {
+                                void handleSelectParent(p.guardian.id);
+                                onSelectTab("health");
+                              }}
+                              className="min-h-11 px-3.5 rounded-[12px] bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
                             >
-                              {isBn ? "বিস্তারিত দেখুন →" : "Focus parent →"}
+                              <Mic className="h-3.5 w-3.5 text-[#FF5900]" />
+                              <span>{isBn ? "ভয়েস বার্তা" : "Voice message"}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleSendNudge(p.guardian.id, "check_in")
+                              }
+                              className="min-h-11 px-3.5 rounded-[12px] bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Send className="h-3.5 w-3.5 text-[#FF5900]" />
+                              <span>{isBn ? "কোমল খোঁজ" : "Gentle reminder"}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void handleSelectParent(p.guardian.id);
+                                onSelectTab("health");
+                              }}
+                              className="min-h-11 px-3 rounded-[12px] text-xs font-bold text-[#C84400] hover:underline ml-auto cursor-pointer"
+                            >
+                              {isBn ? "দিনটি দেখুন →" : "View day →"}
                             </button>
                           </div>
                         </article>
@@ -838,10 +1104,11 @@ export function CaregiverDashboard({
                         </h2>
                         <button
                           type="button"
-                          onClick={() => onSelectTab("activity")}
-                          className="text-xs font-bold text-[#C84400] hover:underline cursor-pointer"
+                          data-testid="see-all-activity-btn"
+                          onClick={() => onToggleAllActivityUrl?.(true)}
+                          className="min-h-9 px-3 rounded-full bg-[#FFF1E6] text-xs font-bold text-[#C84400] hover:bg-[#FFE3CD] cursor-pointer"
                         >
-                          {isBn ? "সব দেখুন" : "View all"}
+                          {isBn ? "সব কার্যক্রম দেখুন" : "See all activity"}
                         </button>
                       </div>
 
@@ -876,62 +1143,39 @@ export function CaregiverDashboard({
                   </aside>
                 </div>
 
-                {/* Shared Family Warmth: Bidirectional Family Moments, Living Garden & Photo Memories */}
+                {/* Shongi Insights & Daily Briefing (Read-only, bilingual + Banglish, opt-in calendar & safe share) */}
+                <CaregiverInsightsPanel
+                  payload={caregiverData}
+                  bundle={profileBundle}
+                  selectedParentId={effectiveSelectedId}
+                  lang={lang}
+                  onSelectTab={onSelectTab}
+                  onSelectParent={(id) => void handleSelectParent(id)}
+                />
+
+                {/* Surface one warm family connection prompt on Overview; complete tools live in Family */}
                 <section
                   aria-label={
                     isBn
-                      ? "পারিবারিক ভালোবাসা, বাগান ও স্মৃতি"
-                      : "Family Moments, Living Garden and Memories"
+                      ? "পারিবারিক ভালোবাসার মুহূর্ত"
+                      : "Family warmth prompt"
                   }
-                  className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start pt-2"
+                  className="pt-2 max-w-2xl"
                 >
-                  <div className="lg:col-span-4">
-                    <FamilyMomentsCard
-                      currentUserId={sessionProfile?.id ?? ""}
-                      lang={lang}
-                      nowMs={nowMs}
-                      moments={todayHub?.moments ?? []}
-                      familyCircle={todayHub?.familyCircle ?? []}
-                      connectHref="/caregiver/family"
-                      onSendMoment={sendMoment}
-                      onPatchMoment={patchMoment}
-                    />
-                  </div>
-                  <div className="lg:col-span-4">
-                    <FamilyGardenCard
-                      lang={lang}
-                      nowMs={nowMs}
-                      timeOfDay={resolveDayPeriod(
-                        nowMs > 0
-                          ? Number(
-                              new Intl.DateTimeFormat("en-GB", {
-                                hour: "2-digit",
-                                hour12: false,
-                                timeZone: caregiverTz,
-                              }).format(new Date(nowMs))
-                            )
-                          : 10
-                      )}
-                      garden={todayHub?.garden ?? null}
-                    />
-                  </div>
-                  <div className="lg:col-span-4">
-                    <TodaysMemoryFrame
-                      currentUserId={sessionProfile?.id ?? ""}
-                      lang={lang}
-                      nowMs={nowMs}
-                      memories={todayHub?.memories ?? []}
-                      familyCircle={todayHub?.familyCircle ?? []}
-                      onUploadMemory={uploadMemory}
-                      onPatchMemory={patchMemory}
-                      onDeleteMemory={removeMemory}
-                    />
-                  </div>
+                  <FamilyMomentsCard
+                    currentUserId={sessionProfile?.id ?? ""}
+                    lang={lang}
+                    nowMs={nowMs}
+                    moments={todayHub?.moments ?? []}
+                    familyCircle={todayHub?.familyCircle ?? []}
+                    connectHref="/caregiver?tab=family"
+                    onSendMoment={sendMoment}
+                    onPatchMoment={patchMoment}
+                  />
                 </section>
-
-                {/* Living Veranda Family Connection: Letters, Albums, Shared Garden & Remote Ludo */}
-                <CaregiverFamilyConnectionSection lang={lang} />
               </div>
+            )}
+              </>
             )}
           </>
         )}

@@ -27,15 +27,31 @@ export function CaregiverActivityTab({
   payload,
   lang,
   caregiverTz,
+  initialFilter = "all",
+  onFilterChange,
 }: {
   payload: CaregiverOverviewPayload;
   lang: AppLanguage;
   caregiverTz: string;
+  initialFilter?: string;
+  onFilterChange?: (nextFilter: string) => void;
 }) {
   const isBn = lang === "bn";
+  const allowedFilters: ("all" | SharingCategory | "nudges")[] = [
+    "all",
+    "medicines",
+    "meals",
+    "games",
+    "check_ins",
+    "nudges",
+  ];
+  const validInitial: "all" | SharingCategory | "nudges" =
+    allowedFilters.includes(initialFilter as "all" | SharingCategory | "nudges")
+      ? (initialFilter as "all" | SharingCategory | "nudges")
+      : "all";
   const [categoryFilter, setCategoryFilter] = useState<
     "all" | SharingCategory | "nudges"
-  >("all");
+  >(validInitial);
 
   const filtered = payload.timeline.filter(
     (item) => categoryFilter === "all" || item.category === categoryFilter
@@ -82,9 +98,11 @@ export function CaregiverActivityTab({
           roleMode="tablist"
           ariaLabel={isBn ? "আপডেট ফিল্টার" : "Filter timeline"}
           activeId={categoryFilter}
-          onChange={(id) =>
-            setCategoryFilter(id as "all" | SharingCategory | "nudges")
-          }
+          onChange={(id) => {
+            const next = id as "all" | SharingCategory | "nudges";
+            setCategoryFilter(next);
+            onFilterChange?.(next);
+          }}
           items={filterChips.map((chip) => ({
             id: chip.id,
             label: isBn ? chip.bn : chip.en,
@@ -522,7 +540,7 @@ export function CaregiverProfileTab({
       <div className="bg-surface rounded-[22px] border border-border-soft p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <span className="px-2.5 py-1 rounded-full bg-[#EDF9F1] text-[#C84400] text-xs font-extrabold uppercase">
+            <span className="px-2.5 py-1 rounded-full bg-[#FFF1E6] text-[#C84400] border border-[#F3D9C4] text-xs font-extrabold uppercase">
               {isBn ? "যত্নকারী" : "Caregiver"}
             </span>
             <h2 className="font-serif text-2xl font-bold text-ink mt-2">

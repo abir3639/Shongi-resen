@@ -1,12 +1,18 @@
 import crypto from "node:crypto";
 import webpush from "web-push";
+import {
+  NOTIFICATION_PRESET_MATRICES,
+  type NotificationEventMatrix,
+  type NotificationPreset,
+} from "@/lib/domain/caregiver-types";
 import type {
   AppNotification,
+  AuthProfile,
   NotificationPreference,
   SharingCategory,
 } from "@/lib/domain/types";
-import { isWithinQuietHours } from "@/lib/timezone";
-import { dbExecute, dbQueryAll, dbQueryOne } from "./db";
+import { isWithinQuietHours, normalizeTimezone } from "@/lib/timezone";
+import { dbExecute, dbQueryAll, dbQueryOne, parseJsonValue } from "./db";
 import { publishRealtimeEvent } from "./realtime";
 
 let vapidConfigured = false;
@@ -40,7 +46,11 @@ interface CreateNotificationInput {
     | "fun"
     | "letters"
     | "ludo"
-    | "adda";
+    | "adda"
+    | "appointments"
+    | "refills"
+    | "tasks"
+    | "system_test";
   priority: "urgent" | "routine";
   titleEn: string;
   titleBn: string;
@@ -50,6 +60,35 @@ interface CreateNotificationInput {
   dedupeKey?: string;
   groupKey?: string;
   expiresAtUtc?: string;
+  nowOverride?: Date;
+}
+
+function resolveMatrixCategoryEnabled(
+  category: CreateNotificationInput["category"],
+  matrix: NotificationEventMatrix
+): boolean {
+  switch (category) {
+    case "medicines":
+      return matrix.medicines;
+    case "meals":
+      return matrix.meals;
+    case "check_ins":
+      return matrix.mood || matrix.inactivity_followup;
+    case "appointments":
+      return matrix.appointments;
+    case "refills":
+      return matrix.refills;
+    case "moments":
+    case "letters":
+    case "nudges":
+      return matrix.family_messages;
+    case "memories":
+      return matrix.photos;
+    case "sos":
+      return matrix.sos;
+    default:
+      return true;
+  }
 }
 
 /**
@@ -59,7 +98,7 @@ interface CreateNotificationInput {
 export async function createAndDispatchNotification(
   input: CreateNotificationInput
 ): Promise<AppNotification | null> {
-  const now = new Date();
+  const now = input.nowOverride ?? new Date();
   const nowIso = now.toISOString();
 
   // Re-verify caregiver access right before emitting any guardian-scoped health notification
@@ -73,12 +112,14 @@ export async function createAndDispatchNotification(
     input.category !== "fun" &&
     input.category !== "letters" &&
     input.category !== "ludo" &&
-    input.category !== "adda"
+    input.category !== "adda" &&
+    input.category !== "system_test" &&
+    input.category !== "tasks"
   ) {
     const grantCategory =
       input.category === "sos"
         ? "share_emergency"
-        : input.category === "medicines"
+        : input.category === "medicines" || input.category === "refills" || input.category === "appointments"
           ? "share_medicines"
           : input.category === "meals"
             ? "share_meals"
@@ -109,18 +150,18 @@ export async function createAndDispatchNotification(
     if (grantCategory && !grant[grantCategory]) return null;
   }
 
-  // Check caregiver notification preferences & quiet hours for routine alerts
+  // Check caregiver notification preferences, event matrix & quiet hours (caregiver TZ or travel TZ)
   let deliveryStatus: "pending" | "delivered" | "failed" | "muted" = "delivered";
-  if (
-    input.guardianId &&
-    input.guardianId !== input.recipientId &&
-    input.priority === "routine"
-  ) {
+  if (input.guardianId && input.guardianId !== input.recipientId) {
     const pref = await dbQueryOne<{
       routine_mode: "immediate" | "digest" | "muted";
       quiet_hours_enabled: number | boolean;
       quiet_start_hhmm: string;
       quiet_end_hhmm: string;
+      preset: NotificationPreset | null;
+      event_matrix_json: unknown;
+      emergency_bypass_quiet: number | boolean | null;
+      travel_timezone: string | null;
     }>(
       "SELECT * FROM notification_preferences WHERE caregiver_id = ? AND guardian_id = ?",
       [input.recipientId, input.guardianId]
@@ -131,18 +172,53 @@ export async function createAndDispatchNotification(
       [input.recipientId]
     );
 
-    if (pref?.routine_mode === "muted") {
-      deliveryStatus = "muted";
-    } else if (
-      pref?.quiet_hours_enabled &&
-      isWithinQuietHours(
-        now,
-        recipientProfile?.timezone || "Asia/Dhaka",
-        pref.quiet_start_hhmm,
-        pref.quiet_end_hhmm
-      )
-    ) {
-      deliveryStatus = "muted";
+    const effectiveTz = normalizeTimezone(
+      (pref?.travel_timezone && pref.travel_timezone.trim()) ||
+        recipientProfile?.timezone ||
+        "Asia/Dhaka"
+    );
+
+    if (input.priority === "routine") {
+      const matrix = parseJsonValue<NotificationEventMatrix>(
+        pref?.event_matrix_json,
+        NOTIFICATION_PRESET_MATRICES.balanced
+      );
+
+      if (
+        pref?.routine_mode === "muted" ||
+        (pref && !resolveMatrixCategoryEnabled(input.category, matrix))
+      ) {
+        deliveryStatus = "muted";
+      } else if (
+        pref?.quiet_hours_enabled &&
+        isWithinQuietHours(
+          now,
+          effectiveTz,
+          pref.quiet_start_hhmm,
+          pref.quiet_end_hhmm
+        )
+      ) {
+        deliveryStatus = "muted";
+      }
+    } else if (input.priority === "urgent") {
+      // Explicit emergency setting separate from routine quiet hours — NEVER silently mute urgent SOS!
+      const bypassQuiet =
+        pref?.emergency_bypass_quiet === undefined ||
+        pref?.emergency_bypass_quiet === null
+          ? true
+          : Boolean(pref.emergency_bypass_quiet);
+      if (
+        !bypassQuiet &&
+        pref?.quiet_hours_enabled &&
+        isWithinQuietHours(
+          now,
+          effectiveTz,
+          pref.quiet_start_hhmm,
+          pref.quiet_end_hhmm
+        )
+      ) {
+        deliveryStatus = "muted";
+      }
     }
   }
 
@@ -313,7 +389,7 @@ export async function listNotificationsForUser(
              OR n.category = 'nudges'
            )
          )
-         OR n.category IN ('invites', 'moments', 'memories', 'garden', 'fun')
+         OR n.category IN ('invites', 'moments', 'memories', 'garden', 'fun', 'tasks', 'system_test')
        )
      ORDER BY n.created_at_utc DESC
      LIMIT 50`,
@@ -349,6 +425,63 @@ export async function markNotificationRead(
   );
 }
 
+export async function cancelStaleNotificationsForTarget(input: {
+  guardianId: string;
+  dedupePrefix?: string;
+  category?: string;
+  recipientId?: string;
+}): Promise<number> {
+  const nowIso = new Date().toISOString();
+  if (input.dedupePrefix) {
+    const res = await dbExecute(
+      `UPDATE notifications
+       SET expires_at_utc = ?, read_at_utc = COALESCE(read_at_utc, ?)
+       WHERE guardian_id = ? AND dedupe_key LIKE ? AND (expires_at_utc IS NULL OR expires_at_utc > ?)`,
+      [nowIso, nowIso, input.guardianId, `${input.dedupePrefix}%`, nowIso]
+    );
+    return res.rowCount;
+  }
+  if (input.recipientId && input.category) {
+    const res = await dbExecute(
+      `UPDATE notifications
+       SET expires_at_utc = ?, read_at_utc = COALESCE(read_at_utc, ?)
+       WHERE guardian_id = ? AND recipient_id = ? AND category = ? AND (expires_at_utc IS NULL OR expires_at_utc > ?)`,
+      [nowIso, nowIso, input.guardianId, input.recipientId, input.category, nowIso]
+    );
+    return res.rowCount;
+  }
+  if (input.recipientId) {
+    const res = await dbExecute(
+      `UPDATE notifications
+       SET expires_at_utc = ?, read_at_utc = COALESCE(read_at_utc, ?)
+       WHERE guardian_id = ? AND recipient_id = ? AND (expires_at_utc IS NULL OR expires_at_utc > ?)`,
+      [nowIso, nowIso, input.guardianId, input.recipientId, nowIso]
+    );
+    return res.rowCount;
+  }
+  return 0;
+}
+
+export async function sendSafeSelfTestNotification(
+  user: AuthProfile
+): Promise<{ notification: AppNotification | null; pushConfigured: boolean }> {
+  const pushConfigured = ensureVapid();
+  const notif = await createAndDispatchNotification({
+    recipientId: user.id,
+    guardianId: null,
+    category: "system_test",
+    priority: "routine",
+    titleEn: "[Self-Test] Shongi alerts are working",
+    titleBn: "[পরীক্ষা] সঙ্গী বিজ্ঞপ্তি সঠিকভাবে কাজ করছে",
+    bodyEn:
+      "Only you received this safe test alert. No parent or family member was notified.",
+    bodyBn:
+      "শুধুমাত্র আপনি এই নিরাপদ পরীক্ষামূলক বিজ্ঞপ্তিটি পেয়েছেন। কোনো অভিভাবককে জানানো হয়নি।",
+    deepLink: "/caregiver?tab=alerts",
+  });
+  return { notification: notif, pushConfigured };
+}
+
 export async function getNotificationPreferences(
   caregiverId: string
 ): Promise<NotificationPreference[]> {
@@ -359,17 +492,45 @@ export async function getNotificationPreferences(
     quiet_hours_enabled: number | boolean;
     quiet_start_hhmm: string;
     quiet_end_hhmm: string;
+    preset: NotificationPreset | null;
+    event_matrix_json: unknown;
+    emergency_bypass_quiet: number | boolean | null;
+    digest_time_hhmm: string | null;
+    travel_timezone: string | null;
   }>("SELECT * FROM notification_preferences WHERE caregiver_id = ?", [
     caregiverId,
   ]);
-  return rows.map((r) => ({
-    caregiverId: r.caregiver_id,
-    guardianId: r.guardian_id,
-    routineMode: r.routine_mode,
-    quietHoursEnabled: Boolean(r.quiet_hours_enabled),
-    quietStartHhmm: r.quiet_start_hhmm,
-    quietEndHhmm: r.quiet_end_hhmm,
-  }));
+  return rows.map((r) => {
+    const preset: NotificationPreset =
+      r.preset &&
+      ["essential", "balanced", "detailed", "custom"].includes(r.preset)
+        ? r.preset
+        : "balanced";
+    const defaultMatrix =
+      preset === "custom"
+        ? NOTIFICATION_PRESET_MATRICES.balanced
+        : NOTIFICATION_PRESET_MATRICES[preset];
+    return {
+      caregiverId: r.caregiver_id,
+      guardianId: r.guardian_id,
+      routineMode: r.routine_mode,
+      quietHoursEnabled: Boolean(r.quiet_hours_enabled),
+      quietStartHhmm: r.quiet_start_hhmm,
+      quietEndHhmm: r.quiet_end_hhmm,
+      preset,
+      eventMatrix: parseJsonValue<NotificationEventMatrix>(
+        r.event_matrix_json,
+        defaultMatrix
+      ),
+      emergencyBypassQuiet:
+        r.emergency_bypass_quiet === null ||
+        r.emergency_bypass_quiet === undefined
+          ? true
+          : Boolean(r.emergency_bypass_quiet),
+      digestTimeHhmm: r.digest_time_hhmm || "20:00",
+      travelTimezone: r.travel_timezone || "",
+    };
+  });
 }
 
 export async function upsertNotificationPreference(
@@ -380,19 +541,45 @@ export async function upsertNotificationPreference(
     quietHoursEnabled: boolean;
     quietStartHhmm: string;
     quietEndHhmm: string;
+    preset?: NotificationPreset;
+    eventMatrix?: NotificationEventMatrix;
+    emergencyBypassQuiet?: boolean;
+    digestTimeHhmm?: string;
+    travelTimezone?: string;
   }
 ): Promise<NotificationPreference> {
   const nowIso = new Date().toISOString();
+  const preset: NotificationPreset = input.preset ?? "balanced";
+  const matrix: NotificationEventMatrix =
+    input.eventMatrix ??
+    (preset === "custom"
+      ? NOTIFICATION_PRESET_MATRICES.balanced
+      : NOTIFICATION_PRESET_MATRICES[preset]);
+  const emergencyBypassQuiet =
+    input.emergencyBypassQuiet === undefined
+      ? true
+      : Boolean(input.emergencyBypassQuiet);
+  const digestTimeHhmm = input.digestTimeHhmm || "20:00";
+  const travelTimezone = input.travelTimezone?.trim()
+    ? normalizeTimezone(input.travelTimezone.trim())
+    : "";
+
   await dbExecute(
     `INSERT INTO notification_preferences (
       id, caregiver_id, guardian_id, routine_mode, quiet_hours_enabled,
-      quiet_start_hhmm, quiet_end_hhmm, updated_at_utc
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      quiet_start_hhmm, quiet_end_hhmm, preset, event_matrix_json,
+      emergency_bypass_quiet, digest_time_hhmm, travel_timezone, updated_at_utc
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (caregiver_id, guardian_id) DO UPDATE SET
       routine_mode = excluded.routine_mode,
       quiet_hours_enabled = excluded.quiet_hours_enabled,
       quiet_start_hhmm = excluded.quiet_start_hhmm,
       quiet_end_hhmm = excluded.quiet_end_hhmm,
+      preset = excluded.preset,
+      event_matrix_json = excluded.event_matrix_json,
+      emergency_bypass_quiet = excluded.emergency_bypass_quiet,
+      digest_time_hhmm = excluded.digest_time_hhmm,
+      travel_timezone = excluded.travel_timezone,
       updated_at_utc = excluded.updated_at_utc`,
     [
       crypto.randomUUID(),
@@ -402,6 +589,11 @@ export async function upsertNotificationPreference(
       Boolean(input.quietHoursEnabled),
       input.quietStartHhmm,
       input.quietEndHhmm,
+      preset,
+      JSON.stringify(matrix),
+      emergencyBypassQuiet,
+      digestTimeHhmm,
+      travelTimezone,
       nowIso,
     ]
   );
@@ -413,6 +605,11 @@ export async function upsertNotificationPreference(
     quietHoursEnabled: input.quietHoursEnabled,
     quietStartHhmm: input.quietStartHhmm,
     quietEndHhmm: input.quietEndHhmm,
+    preset,
+    eventMatrix: matrix,
+    emergencyBypassQuiet,
+    digestTimeHhmm,
+    travelTimezone,
   };
 }
 

@@ -764,6 +764,139 @@ async function ensurePgBootstrap(
           PRIMARY KEY (user_id, item_id)
         )
       `);
+      // Phase 1-3 Caregiver Experience additive columns & tables (idempotent)
+      await runRaw(`
+        ALTER TABLE public.profiles
+          ADD COLUMN IF NOT EXISTS avatar_url text NOT NULL DEFAULT '',
+          ADD COLUMN IF NOT EXISTS city text NOT NULL DEFAULT '',
+          ADD COLUMN IF NOT EXISTS country text NOT NULL DEFAULT '',
+          ADD COLUMN IF NOT EXISTS low_data_mode boolean NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS auto_download_media boolean NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS bengali_calendar_opt_in boolean NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS ramadan_routine_opt_in boolean NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS analytics_consent boolean NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS ai_processing_consent boolean NOT NULL DEFAULT true
+      `);
+      await runRaw(`
+        ALTER TABLE public.guardian_sharing_grants
+          ADD COLUMN IF NOT EXISTS role_template text NOT NULL DEFAULT 'co_caregiver',
+          ADD COLUMN IF NOT EXISTS relationship_to_parent text NOT NULL DEFAULT '',
+          ADD COLUMN IF NOT EXISTS parent_facing_nickname text NOT NULL DEFAULT '',
+          ADD COLUMN IF NOT EXISTS share_financial boolean NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS connected_since_utc timestamptz
+      `);
+      await runRaw(`
+        ALTER TABLE public.notification_preferences
+          ADD COLUMN IF NOT EXISTS preset text NOT NULL DEFAULT 'balanced',
+          ADD COLUMN IF NOT EXISTS event_matrix_json jsonb NOT NULL DEFAULT '{}'::jsonb,
+          ADD COLUMN IF NOT EXISTS emergency_bypass_quiet boolean NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS digest_time_hhmm text NOT NULL DEFAULT '20:00',
+          ADD COLUMN IF NOT EXISTS travel_timezone text
+      `);
+      await runRaw(`
+        ALTER TABLE public.sos_incidents
+          ADD COLUMN IF NOT EXISTS active_responder_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.caregiver_availability (
+          user_id uuid PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+          work_start_hhmm text NOT NULL DEFAULT '09:00',
+          work_end_hhmm text NOT NULL DEFAULT '17:30',
+          sleep_start_hhmm text NOT NULL DEFAULT '23:00',
+          sleep_end_hhmm text NOT NULL DEFAULT '07:00',
+          weekend_days_json jsonb NOT NULL DEFAULT '[0,6]'::jsonb,
+          call_window_start_hhmm text NOT NULL DEFAULT '18:00',
+          call_window_end_hhmm text NOT NULL DEFAULT '21:30',
+          share_call_hours boolean NOT NULL DEFAULT false,
+          temporary_absence_enabled boolean NOT NULL DEFAULT false,
+          absence_start_utc timestamptz,
+          absence_end_utc timestamptz,
+          absence_note text NOT NULL DEFAULT '',
+          backup_contact_user_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          backup_contact_name text NOT NULL DEFAULT '',
+          backup_contact_phone text NOT NULL DEFAULT '',
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.sos_coordination_events (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          incident_id uuid NOT NULL REFERENCES public.sos_incidents(id) ON DELETE CASCADE,
+          actor_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          event_type text NOT NULL,
+          note text NOT NULL DEFAULT '',
+          target_user_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          idempotency_key text,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.care_tasks (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid NOT NULL REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          guardian_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          title text NOT NULL,
+          instructions text NOT NULL DEFAULT '',
+          category text NOT NULL DEFAULT 'general',
+          owner_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          backup_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          created_by uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          due_at_utc timestamptz,
+          due_local_date date,
+          timezone text NOT NULL DEFAULT 'Asia/Dhaka',
+          recurrence_rule text NOT NULL DEFAULT 'none',
+          status text NOT NULL DEFAULT 'open',
+          linked_appointment_id uuid,
+          version integer NOT NULL DEFAULT 1,
+          created_at_utc timestamptz NOT NULL DEFAULT now(),
+          updated_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.care_task_events (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          task_id uuid NOT NULL REFERENCES public.care_tasks(id) ON DELETE CASCADE,
+          actor_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          action text NOT NULL,
+          note text NOT NULL DEFAULT '',
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.caregiver_coverage_requests (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid NOT NULL REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          guardian_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          requester_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          assignee_id uuid REFERENCES public.profiles(id) ON DELETE SET NULL,
+          start_at_utc timestamptz NOT NULL,
+          end_at_utc timestamptz NOT NULL,
+          note text NOT NULL DEFAULT '',
+          status text NOT NULL DEFAULT 'pending',
+          responded_at_utc timestamptz,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.family_coordination_notes (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          pool_id uuid NOT NULL REFERENCES public.family_pools(id) ON DELETE CASCADE,
+          guardian_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          author_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          recipient_ids_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+          body_text text NOT NULL,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
+      await runRaw(`
+        CREATE TABLE IF NOT EXISTS public.caregiver_feedback (
+          id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+          user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+          category text NOT NULL DEFAULT 'general',
+          message text NOT NULL,
+          created_at_utc timestamptz NOT NULL DEFAULT now()
+        )
+      `);
     })().catch((err) => {
       globalForPg.__shongiPgBootstrapped = undefined;
       throw err;

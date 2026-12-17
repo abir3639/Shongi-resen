@@ -4,46 +4,157 @@ import React, { useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  ArrowRightLeft,
   CheckCircle2,
   ExternalLink,
   MapPin,
   Navigation,
   Phone,
+  PhoneCall,
   ShieldAlert,
+  UserCheck,
+  Users,
 } from "lucide-react";
+import type { SosCoordinationEventType } from "@/lib/domain/caregiver-types";
 import type { AppLanguage, SosIncident } from "@/lib/domain/types";
 import { safeTelHref } from "@/lib/format";
 import { t } from "@/lib/i18n";
-import { formatRelativeAge } from "@/lib/timezone";
+import { formatRelativeAge, formatTimeInTimezone } from "@/lib/timezone";
+
+function labelEventType(
+  type: SosCoordinationEventType,
+  isBn: boolean
+): string {
+  switch (type) {
+    case "created":
+      return isBn ? "SOS শুরু হয়েছে" : "SOS triggered";
+    case "acknowledged":
+      return isBn ? "দেখেছেন ও সাড়া দিয়েছেন" : "Acknowledged";
+    case "responder_accepted":
+      return isBn ? "প্রধান দায়িত্ব নিয়েছেন" : "Accepted lead response";
+    case "contact_attempt":
+      return isBn ? "ফোন করার চেষ্টা করেছেন" : "Attempted to call parent";
+    case "confirmed_contact":
+      return isBn ? "অভিভাবকের সাথে যোগাযোগ নিশ্চিত" : "Confirmed contact with parent";
+    case "local_help_requested":
+      return isBn ? "স্থানীয় সহায়তার অনুরোধ করা হয়েছে" : "Requested local family/neighbor help";
+    case "handover_requested":
+      return isBn ? "দায়িত্ব হস্তান্তরের অনুরোধ" : "Requested response handover";
+    case "handover_accepted":
+      return isBn ? "দায়িত্ব গ্রহণ করেছেন" : "Accepted response handover";
+    case "resolved":
+      return isBn ? "সমাধান নিশ্চিত হয়েছে" : "Resolved";
+    case "cancelled":
+      return isBn ? "বাতিল করা হয়েছে" : "Cancelled";
+  }
+}
 
 export function CaregiverSosPanel({
   incidents,
+  currentUserId = "",
+  caregiverTz = "Asia/Dhaka",
   lang,
   nowMs,
   onAcknowledge,
+  onCoordinate,
   onResolve,
 }: {
   incidents: SosIncident[];
+  currentUserId?: string;
+  caregiverTz?: string;
   lang: AppLanguage;
   nowMs: number;
   onAcknowledge: (
     incidentId: string,
     status: "responding" | "arrived" | "called"
   ) => Promise<void>;
+  onCoordinate?: (
+    incidentId: string,
+    action:
+      | "responder_accepted"
+      | "contact_attempt"
+      | "confirmed_contact"
+      | "local_help_requested"
+      | "handover_requested"
+      | "handover_accepted",
+    note?: string
+  ) => Promise<void>;
   onResolve: (incidentId: string) => Promise<void>;
 }) {
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [errorByIncident, setErrorByIncident] = useState<Record<string, string>>(
+    {}
+  );
   const isBn = lang === "bn";
   const dict = t(lang);
 
   if (incidents.length === 0) return null;
+
+  async function runCoordinate(
+    incidentId: string,
+    action:
+      | "responder_accepted"
+      | "contact_attempt"
+      | "confirmed_contact"
+      | "local_help_requested"
+      | "handover_requested"
+      | "handover_accepted",
+    note?: string
+  ) {
+    const key = `${incidentId}:${action}`;
+    setBusyKey(key);
+    setErrorByIncident((prev) => ({ ...prev, [incidentId]: "" }));
+    try {
+      if (onCoordinate) {
+        await onCoordinate(incidentId, action, note);
+      } else {
+        const res = await fetch(`/api/sos/${incidentId}/coordinate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, note }),
+        });
+        if (!res.ok) {
+          const d = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(
+            d.error ||
+              (isBn ? "সাড়া সংরক্ষণ করা যায়নি।" : "Could not record coordination step.")
+          );
+        }
+      }
+    } catch (e) {
+      setErrorByIncident((prev) => ({
+        ...prev,
+        [incidentId]:
+          e instanceof Error
+            ? e.message
+            : isBn
+              ? "সমন্বয় সংরক্ষণ করা যায়নি — সরাসরি ফোন করুন।"
+              : "Could not confirm server update — direct calling remains available.",
+      }));
+    } finally {
+      setBusyKey(null);
+    }
+  }
 
   return (
     <section
       aria-label={isBn ? "সক্রিয় জরুরি এসওএস" : "Active Emergency SOS"}
       className="space-y-4"
     >
-      {incidents.map((incident) => {
+      {incidents.length > 1 && (
+        <div
+          role="alert"
+          className="rounded-[18px] bg-[#9B1C1C] text-white px-4 py-3 text-xs sm:text-sm font-bold flex items-center justify-between gap-2"
+        >
+          <span>
+            {isBn
+              ? `${incidents.length}টি সক্রিয় জরুরি SOS সতর্কতা একসাথে চলছে — প্রতিটি আলাদাভাবে পরিচালনা করুন।`
+              : `${incidents.length} simultaneous active SOS alerts — coordinate each parent individually below.`}
+          </span>
+        </div>
+      )}
+
+      {incidents.map((incident, idx) => {
         const parentName =
           incident.guardianName || (isBn ? "অভিভাবক" : "Parent");
         const hr = incident.latestHeartRate;
@@ -74,7 +185,13 @@ export function CaregiverSosPanel({
               )}`
             : null;
 
-        const busy = busyId === incident.id;
+        const isBusy = Boolean(busyKey?.startsWith(`${incident.id}:`));
+        const errMsg = errorByIncident[incident.id];
+        const isCurrentUserLeading =
+          Boolean(currentUserId) &&
+          incident.activeResponderId === currentUserId;
+        const someoneElseLeading =
+          Boolean(incident.activeResponderId) && !isCurrentUserLeading;
 
         return (
           <div
@@ -95,6 +212,13 @@ export function CaregiverSosPanel({
                         ? `${parentName}-এর জরুরি সাহায্য প্রয়োজন`
                         : `${parentName} needs urgent attention`}
                     </h2>
+                    {incidents.length > 1 && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#C62828] text-white text-xs font-extrabold">
+                        {isBn
+                          ? `সতর্কতা ${idx + 1}/${incidents.length}`
+                          : `Alert ${idx + 1} of ${incidents.length}`}
+                      </span>
+                    )}
                     {incident.isTest && (
                       <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#C62828] text-[#C62828] text-xs font-extrabold">
                         TEST MODE
@@ -110,11 +234,19 @@ export function CaregiverSosPanel({
                       incident.triggeredAtUtc,
                       lang,
                       nowMs > 0 ? nowMs : undefined
+                    )}{" "}
+                    (
+                    {formatTimeInTimezone(
+                      incident.triggeredAtUtc,
+                      caregiverTz,
+                      lang
                     )}
+                    )
                   </p>
                 </div>
               </div>
 
+              {/* Direct calling — ALWAYS accessible even when offline */}
               <div className="flex flex-wrap items-center gap-2">
                 {incident.guardianPhone && (
                   <a
@@ -140,6 +272,40 @@ export function CaregiverSosPanel({
               <AlertTriangle className="h-4 w-4 text-[#C62828] shrink-0 mt-0.5" />
               <span>{dict.sos.disclaimer}</span>
             </p>
+
+            {/* Lead Responder Status Strip */}
+            <div className="rounded-2xl bg-white border border-[#F2D0D0] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+              {incident.activeResponderName ? (
+                <p className="font-bold text-[#191919] flex items-center gap-2">
+                  <UserCheck className="h-4 w-4 text-[#FF5900] shrink-0" />
+                  <span>
+                    {isBn
+                      ? `প্রধান সাড়াদানকারী: ${incident.activeResponderName}`
+                      : `Lead responder: ${incident.activeResponderName}`}
+                  </span>
+                </p>
+              ) : (
+                <p className="font-bold text-[#9B1C1C]">
+                  {isBn
+                    ? "এখনো কেউ প্রধান দায়িত্ব নেননি — নিচে ট্যাপ করে দায়িত্ব নিন।"
+                    : "No lead responder assigned yet — accept response below so siblings know you're handling it."}
+                </p>
+              )}
+              <span className="text-[11px] font-semibold text-[#626262]">
+                {isBn
+                  ? "অ্যাপ খুললেই SOS বন্ধ হয় না"
+                  : "Opening the app never auto-resolves SOS"}
+              </span>
+            </div>
+
+            {errMsg && (
+              <p
+                role="alert"
+                className="rounded-xl bg-[#9B1C1C] text-white px-3.5 py-2.5 text-xs font-bold"
+              >
+                {errMsg}
+              </p>
+            )}
 
             {/* Location + Heart Rate + Medical Snapshot */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -190,8 +356,8 @@ export function CaregiverSosPanel({
                 ) : (
                   <p className="text-xs font-semibold text-ink-secondary">
                     {isBn
-                      ? "লাইভ জিপিএস তথ্য পাওয়া যায়নি।"
-                      : "Live GPS coordinates unavailable."}
+                      ? "অভিভাবক অবস্থান শেয়ার করেননি — কোনো ব্যাকগ্রাউন্ড ট্র্যাকিং নেই।"
+                      : "Location not explicitly shared — Shongi never runs background tracking."}
                   </p>
                 )}
 
@@ -209,14 +375,20 @@ export function CaregiverSosPanel({
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-ink flex items-center gap-1.5">
                     <Activity className="h-4 w-4 text-[#C84400]" />
-                    <span>{isBn ? "হৃদস্পন্দন ও মেডিকেল তথ্য" : "Pulse & Medical Summary"}</span>
+                    <span>
+                      {isBn
+                        ? "হৃদস্পন্দন ও মেডিকেল তথ্য"
+                        : "Pulse & Medical Summary"}
+                    </span>
                   </span>
                 </div>
 
                 <p className="font-semibold text-ink">
                   {hr ? (
                     <>
-                      <span className="text-lg font-extrabold">{hr.bpm} BPM</span>{" "}
+                      <span className="text-lg font-extrabold">
+                        {hr.bpm} BPM
+                      </span>{" "}
                       <span className="text-xs text-ink-secondary">
                         · {hrStatusLabel} ·{" "}
                         {formatRelativeAge(
@@ -228,7 +400,9 @@ export function CaregiverSosPanel({
                     </>
                   ) : (
                     <span className="text-xs font-semibold text-ink-secondary">
-                      {isBn ? "হৃদস্পন্দন: উপলব্ধ নয়" : "Heart rate: Unavailable"}
+                      {isBn
+                        ? "হৃদস্পন্দন: উপলব্ধ নয়"
+                        : "Heart rate: Unavailable"}
                     </span>
                   )}
                 </p>
@@ -255,73 +429,157 @@ export function CaregiverSosPanel({
               </div>
             </div>
 
-            {/* Acknowledgements + Actions */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="text-xs sm:text-sm space-y-1">
-                {incident.acknowledgements.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-2 font-bold text-[#C84400]">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>
-                      {dict.sos.acknowledgedBy}:{" "}
-                      {incident.acknowledgements
-                        .map(
-                          (a) =>
-                            `${a.caregiverName} (${a.status} · ${formatRelativeAge(
-                              a.createdAtUtc,
-                              lang,
-                              nowMs > 0 ? nowMs : undefined
-                            )})`
-                        )
-                        .join(", ")}
-                    </span>
-                  </div>
-                ) : (
-                  <p className="font-bold text-[#9B1C1C]">
-                    {isBn
-                      ? "এখনো পরিবারের কেউ সাড়া নিশ্চিত করেননি — ডেলিভারি নিশ্চিত নয়।"
-                      : "Unacknowledged — no family responder confirmed yet."}
-                  </p>
-                )}
-                <p className="text-xs text-ink-secondary">
-                  {isBn
-                    ? "সাড়া জানানো হলে অ্যালার্ট বন্ধ হয় না — নিরাপদে পৌঁছালে তবেই সমাধান করুন।"
-                    : "Acknowledging broadcasts to siblings & parent without closing the incident."}
-                </p>
-              </div>
+            {/* Coordination Controls */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {!someoneElseLeading ? (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  data-testid={`sos-accept-${incident.id}`}
+                  onClick={() =>
+                    void runCoordinate(incident.id, "responder_accepted")
+                  }
+                  className="min-h-12 px-4 rounded-2xl bg-[#C84400] hover:bg-[#A83600] text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <UserCheck className="h-4 w-4" />
+                  <span>
+                    {isCurrentUserLeading
+                      ? isBn
+                        ? "আপনি প্রধান দায়িত্বে আছেন"
+                        : "You are leading"
+                      : dict.caregiver.sosResponding}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() =>
+                    void runCoordinate(
+                      incident.id,
+                      "handover_accepted",
+                      "Taking over response"
+                    )
+                  }
+                  className="min-h-12 px-4 rounded-2xl bg-[#191919] hover:bg-[#333333] text-white font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <ArrowRightLeft className="h-4 w-4" />
+                  <span>
+                    {isBn ? "দায়িত্ব বুঝে নিন (হ্যান্ডওভার)" : "Take over (Handover)"}
+                  </span>
+                </button>
+              )}
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusyId(incident.id);
-                    try {
-                      await onAcknowledge(incident.id, "responding");
-                    } finally {
-                      setBusyId(null);
-                    }
-                  }}
-                  className="min-h-12 px-5 rounded-2xl bg-[#C84400] hover:bg-[#A83600] text-white font-extrabold text-sm cursor-pointer disabled:opacity-50"
-                >
-                  {dict.caregiver.sosResponding}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusyId(incident.id);
-                    try {
-                      await onResolve(incident.id);
-                    } finally {
-                      setBusyId(null);
-                    }
-                  }}
-                  className="min-h-12 px-4 rounded-2xl bg-white border-2 border-[#FF5900] text-[#FF5900] font-bold text-sm hover:bg-[#EEF3F0] cursor-pointer disabled:opacity-50"
-                >
-                  {dict.caregiver.sosResolve}
-                </button>
-              </div>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() =>
+                  void runCoordinate(
+                    incident.id,
+                    "contact_attempt",
+                    "Called parent phone"
+                  )
+                }
+                className="min-h-12 px-3.5 rounded-2xl bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-[#191919] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <PhoneCall className="h-3.5 w-3.5 text-[#FF5900]" />
+                <span>{isBn ? "কলের চেষ্টা লগ" : "Log call attempt"}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() =>
+                  void runCoordinate(
+                    incident.id,
+                    "confirmed_contact",
+                    "Spoke directly with parent"
+                  )
+                }
+                className="min-h-12 px-3.5 rounded-2xl bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-[#191919] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 text-[#FF5900]" />
+                <span>{isBn ? "যোগাযোগ নিশ্চিত" : "Confirmed contact"}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() =>
+                  void runCoordinate(
+                    incident.id,
+                    "local_help_requested",
+                    "Asked nearby family/neighbor to check in"
+                  )
+                }
+                className="min-h-12 px-3.5 rounded-2xl bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-[#191919] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Users className="h-3.5 w-3.5 text-[#FF5900]" />
+                <span>{isBn ? "স্থানীয় সহায়তা চেয়েছি" : "Local help requested"}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={async () => {
+                  setBusyKey(`${incident.id}:ack`);
+                  try {
+                    await onAcknowledge(incident.id, "responding");
+                  } finally {
+                    setBusyKey(null);
+                  }
+                }}
+                className="min-h-12 px-3.5 rounded-2xl bg-white border border-[#EAEAEA] text-[#191919] font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                {dict.caregiver.acknowledge}
+              </button>
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={async () => {
+                  setBusyKey(`${incident.id}:resolve`);
+                  try {
+                    await onResolve(incident.id);
+                  } finally {
+                    setBusyKey(null);
+                  }
+                }}
+                className="min-h-12 px-4 rounded-2xl bg-white border-2 border-[#FF5900] text-[#FF5900] font-bold text-xs sm:text-sm hover:bg-[#FFF5EC] cursor-pointer disabled:opacity-50"
+              >
+                {dict.caregiver.sosResolve}
+              </button>
             </div>
+
+            {/* Timestamped Event History */}
+            {(incident.coordinationEvents?.length ?? 0) > 0 && (
+              <div className="rounded-2xl bg-white border border-[#F2D0D0] p-3.5 space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#7F1D1D]">
+                  {isBn ? "সমন্বয় ইতিহাস" : "Coordination log"}
+                </p>
+                <ol className="space-y-1.5 text-xs">
+                  {incident.coordinationEvents!.map((ev) => (
+                    <li
+                      key={ev.id}
+                      className="flex flex-wrap items-center justify-between gap-2 text-[#191919]"
+                    >
+                      <span>
+                        <strong>{ev.actorName}</strong> ·{" "}
+                        {labelEventType(ev.eventType, isBn)}
+                        {ev.note ? ` — ${ev.note}` : ""}
+                      </span>
+                      <span className="text-[11px] text-[#626262]">
+                        {formatTimeInTimezone(
+                          ev.createdAtUtc,
+                          caregiverTz,
+                          lang
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
           </div>
         );
       })}

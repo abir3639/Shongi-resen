@@ -10,6 +10,17 @@ const GrantPatchSchema = z.object({
   shareGames: z.boolean().optional(),
   shareCheckIns: z.boolean().optional(),
   shareEmergency: z.boolean().optional(),
+  shareFinancial: z.boolean().optional(),
+  roleTemplate: z
+    .enum([
+      "primary_caregiver",
+      "co_caregiver",
+      "emergency_contact",
+      "local_helper",
+      "limited_family",
+      "professional_caregiver",
+    ])
+    .optional(),
 });
 
 export async function PATCH(

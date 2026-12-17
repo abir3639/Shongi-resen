@@ -933,6 +933,293 @@ function initSchema(db: DatabaseSync) {
   if (!hasUpdatedAt && hasUpdatedAtUtc) {
     db.exec("ALTER TABLE meal_logs RENAME COLUMN updated_at_utc TO updated_at;");
   }
+
+  // Phase 1-3 Caregiver Experience additive columns & tables (idempotent)
+  const addColsIfMissing = (table: string, cols: [string, string][]) => {
+    const existing = new Set(
+      (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(
+        (c) => c.name
+      )
+    );
+    for (const [col, def] of cols) {
+      if (!existing.has(col)) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def};`);
+      }
+    }
+  };
+
+  addColsIfMissing("profiles", [
+    ["avatar_url", "TEXT NOT NULL DEFAULT ''"],
+    ["city", "TEXT NOT NULL DEFAULT ''"],
+    ["country", "TEXT NOT NULL DEFAULT ''"],
+    ["low_data_mode", "INTEGER NOT NULL DEFAULT 0"],
+    ["auto_download_media", "INTEGER NOT NULL DEFAULT 1"],
+    ["bengali_calendar_opt_in", "INTEGER NOT NULL DEFAULT 0"],
+    ["ramadan_routine_opt_in", "INTEGER NOT NULL DEFAULT 0"],
+    ["analytics_consent", "INTEGER NOT NULL DEFAULT 0"],
+    ["ai_processing_consent", "INTEGER NOT NULL DEFAULT 1"],
+  ]);
+
+  addColsIfMissing("guardian_sharing_grants", [
+    ["role_template", "TEXT NOT NULL DEFAULT 'co_caregiver'"],
+    ["relationship_to_parent", "TEXT NOT NULL DEFAULT ''"],
+    ["parent_facing_nickname", "TEXT NOT NULL DEFAULT ''"],
+    ["share_financial", "INTEGER NOT NULL DEFAULT 0"],
+    ["connected_since_utc", "TEXT"],
+  ]);
+
+  addColsIfMissing("notification_preferences", [
+    ["preset", "TEXT NOT NULL DEFAULT 'balanced'"],
+    ["event_matrix_json", "TEXT NOT NULL DEFAULT '{}'"],
+    ["emergency_bypass_quiet", "INTEGER NOT NULL DEFAULT 1"],
+    ["digest_time_hhmm", "TEXT NOT NULL DEFAULT '20:00'"],
+    ["travel_timezone", "TEXT"],
+  ]);
+
+  addColsIfMissing("sos_incidents", [
+    ["active_responder_id", "TEXT REFERENCES profiles(id) ON DELETE SET NULL"],
+  ]);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS caregiver_availability (
+      user_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+      work_start_hhmm TEXT NOT NULL DEFAULT '09:00',
+      work_end_hhmm TEXT NOT NULL DEFAULT '17:30',
+      sleep_start_hhmm TEXT NOT NULL DEFAULT '23:00',
+      sleep_end_hhmm TEXT NOT NULL DEFAULT '07:00',
+      weekend_days_json TEXT NOT NULL DEFAULT '[0,6]',
+      call_window_start_hhmm TEXT NOT NULL DEFAULT '18:00',
+      call_window_end_hhmm TEXT NOT NULL DEFAULT '21:30',
+      share_call_hours INTEGER NOT NULL DEFAULT 0,
+      temporary_absence_enabled INTEGER NOT NULL DEFAULT 0,
+      absence_start_utc TEXT,
+      absence_end_utc TEXT,
+      absence_note TEXT NOT NULL DEFAULT '',
+      backup_contact_user_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      backup_contact_name TEXT NOT NULL DEFAULT '',
+      backup_contact_phone TEXT NOT NULL DEFAULT '',
+      updated_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sos_coordination_events (
+      id TEXT PRIMARY KEY,
+      incident_id TEXT NOT NULL REFERENCES sos_incidents(id) ON DELETE CASCADE,
+      actor_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      target_user_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      idempotency_key TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sos_coord_incident ON sos_coordination_events(incident_id, created_at_utc);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_sos_coord_idemp ON sos_coordination_events(incident_id, actor_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS care_tasks (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      instructions TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'general',
+      owner_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      backup_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      created_by TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      due_at_utc TEXT,
+      due_local_date TEXT,
+      timezone TEXT NOT NULL DEFAULT 'Asia/Dhaka',
+      recurrence_rule TEXT NOT NULL DEFAULT 'none',
+      status TEXT NOT NULL DEFAULT 'open',
+      linked_appointment_id TEXT,
+      version INTEGER NOT NULL DEFAULT 1,
+      created_at_utc TEXT NOT NULL,
+      updated_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_care_tasks_guardian_status ON care_tasks(guardian_id, status, due_at_utc);
+
+    CREATE TABLE IF NOT EXISTS care_task_events (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES care_tasks(id) ON DELETE CASCADE,
+      actor_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      action TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS caregiver_coverage_requests (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      requester_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      assignee_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      start_at_utc TEXT NOT NULL,
+      end_at_utc TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      responded_at_utc TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS family_coordination_notes (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      author_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      recipient_ids_json TEXT NOT NULL DEFAULT '[]',
+      body_text TEXT NOT NULL,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS caregiver_feedback (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      category TEXT NOT NULL DEFAULT 'general',
+      message TEXT NOT NULL,
+      created_at_utc TEXT NOT NULL
+    );
+
+    -- Phase 4-7 Caregiver Experience Tables
+    CREATE TABLE IF NOT EXISTS doctor_appointments (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      clinician_name TEXT NOT NULL DEFAULT '',
+      specialty TEXT NOT NULL DEFAULT '',
+      clinic_name TEXT NOT NULL DEFAULT '',
+      clinic_phone TEXT NOT NULL DEFAULT '',
+      clinic_address TEXT NOT NULL DEFAULT '',
+      scheduled_at_utc TEXT NOT NULL,
+      timezone TEXT NOT NULL DEFAULT 'Asia/Dhaka',
+      notes TEXT NOT NULL DEFAULT '',
+      questions_json TEXT NOT NULL DEFAULT '[]',
+      assigned_to_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      linked_task_id TEXT REFERENCES care_tasks(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      created_by TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      created_at_utc TEXT NOT NULL,
+      updated_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_doctor_appointments_guardian ON doctor_appointments(guardian_id, scheduled_at_utc);
+
+    CREATE TABLE IF NOT EXISTS doctor_visit_shares (
+      id TEXT PRIMARY KEY,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      created_by TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL UNIQUE,
+      recipient_label TEXT NOT NULL DEFAULT '',
+      included_sections_json TEXT NOT NULL DEFAULT '[]',
+      date_from TEXT NOT NULL,
+      date_to TEXT NOT NULL,
+      snapshot_json TEXT NOT NULL DEFAULT '{}',
+      parent_authorized_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      parent_authorized_at TEXT,
+      expires_at_utc TEXT NOT NULL,
+      revoked_at_utc TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS health_vault_documents (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      uploaded_by TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL,
+      document_date TEXT,
+      provider_name TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+      file_data_url TEXT NOT NULL DEFAULT '',
+      file_size_bytes INTEGER NOT NULL DEFAULT 0,
+      ocr_draft_json TEXT,
+      ocr_source_label TEXT NOT NULL DEFAULT '',
+      shared_with_caregivers INTEGER NOT NULL DEFAULT 1,
+      created_at_utc TEXT NOT NULL,
+      updated_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_health_vault_guardian ON health_vault_documents(guardian_id, category, created_at_utc);
+
+    CREATE TABLE IF NOT EXISTS family_celebrations (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      created_by TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'scheduled_greeting',
+      title TEXT NOT NULL,
+      local_date TEXT NOT NULL,
+      timezone TEXT NOT NULL DEFAULT 'Asia/Dhaka',
+      message_text TEXT NOT NULL DEFAULT '',
+      audio_data_url TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      sent_at_utc TEXT,
+      cancelled_at_utc TEXT,
+      created_at_utc TEXT NOT NULL,
+      updated_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS family_expenses (
+      id TEXT PRIMARY KEY,
+      pool_id TEXT NOT NULL REFERENCES family_pools(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      created_by TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'medicine',
+      custom_category TEXT NOT NULL DEFAULT '',
+      expense_date TEXT NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'BDT',
+      amount_minor INTEGER NOT NULL,
+      exchange_rate_to_bdt REAL,
+      exchange_rate_date TEXT,
+      payer_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      payer_name TEXT NOT NULL DEFAULT '',
+      receipt_data_url TEXT NOT NULL DEFAULT '',
+      linked_purchase_ref TEXT,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at_utc TEXT NOT NULL,
+      updated_at_utc TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_family_expenses_guardian ON family_expenses(guardian_id, expense_date);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_family_expenses_linked_ref ON family_expenses(guardian_id, linked_purchase_ref) WHERE linked_purchase_ref IS NOT NULL AND linked_purchase_ref <> '';
+
+    CREATE TABLE IF NOT EXISTS family_expense_contributions (
+      id TEXT PRIMARY KEY,
+      expense_id TEXT NOT NULL REFERENCES family_expenses(id) ON DELETE CASCADE,
+      contributor_id TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+      contributor_name TEXT NOT NULL,
+      share_minor INTEGER NOT NULL,
+      reimbursement_status TEXT NOT NULL DEFAULT 'pending',
+      reimbursed_at_utc TEXT,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS caregiver_ai_cache (
+      id TEXT PRIMARY KEY,
+      caregiver_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      guardian_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      grant_version_stamp TEXT NOT NULL,
+      query_hash TEXT NOT NULL,
+      response_json TEXT NOT NULL DEFAULT '{}',
+      created_at_utc TEXT NOT NULL,
+      expires_at_utc TEXT NOT NULL,
+      UNIQUE (caregiver_id, guardian_id, grant_version_stamp, query_hash)
+    );
+
+    CREATE TABLE IF NOT EXISTS consented_analytics_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      event_name TEXT NOT NULL,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS family_entitlements (
+      pool_id TEXT PRIMARY KEY REFERENCES family_pools(id) ON DELETE CASCADE,
+      plan_code TEXT NOT NULL DEFAULT 'free',
+      is_preview_only INTEGER NOT NULL DEFAULT 1,
+      updated_at_utc TEXT NOT NULL
+    );
+  `);
 }
 
 export function getDb(): DatabaseSync {

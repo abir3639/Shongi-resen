@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { clearCaregiverAccountOfflineData } from "@/lib/caregiver-offline-queue";
 import type {
   AuthProfile,
   CaregiverOverviewPayload,
@@ -658,6 +659,7 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
     if (uid) {
       try {
         localStorage.removeItem(`${PENDING_QUEUE_PREFIX}${uid}`);
+        clearCaregiverAccountOfflineData(uid);
       } catch {
         // ignore
       }

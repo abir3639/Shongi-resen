@@ -47,9 +47,9 @@ export const copy = {
     },
     caregiverNav: {
       overview: "Overview",
-      activity: "Activity",
-      alerts: "Alerts",
+      health: "Health",
       family: "Family",
+      alerts: "Alerts",
       profile: "Profile",
     },
     guardian: {
@@ -332,9 +332,9 @@ export const copy = {
     },
     caregiverNav: {
       overview: "সারসংক্ষেপ",
-      activity: "কার্যক্রম",
-      alerts: "সতর্কতা",
+      health: "স্বাস্থ্য",
       family: "পরিবার",
+      alerts: "সতর্কতা",
       profile: "প্রোফাইল",
     },
     guardian: {
