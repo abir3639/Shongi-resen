@@ -69,11 +69,11 @@ npm start
 
 ### Step C — Switching Server URL Directly Inside Dev / Preview Builds
 
-Non-production builds (`development` and `staging` / preview APK) include an explicit **Connected Server → Change** sheet on the Welcome screen:
+Preview APK builds (`EXPO_PUBLIC_SHONGI_ENV=staging`) and physical devices connect to **`https://shongi-resen.vercel.app`** out of the box (never falling back to the emulator-only `10.0.2.2` loopback IP). Non-production builds also include an explicit **Connected Server → Change** sheet on the **Welcome**, **Sign In**, and **Sign Up** screens:
 
-1. Open **Shongi Preview** on your phone.
-2. Tap **Change** in the Connected Server card at the bottom of the Welcome screen.
-3. Enter your test/staging server address (e.g. `http://192.168.1.25:3000` or your staging HTTPS URL).
+1. Open **Shongi Preview** on your phone (it plays the native purple opening animation on first visit, then opens the full Kivo-inspired Welcome page).
+2. To test against a custom local server instead of `https://shongi-resen.vercel.app`, tap **Change** in the Connected Server card (or **Check / Switch Server** if a connection error occurs on Sign In).
+3. Choose a preset (**Hosted Cloud**, **Emulator (10.0.2.2)**, or **Reset**) or enter a custom LAN URL (e.g. `http://192.168.1.25:3000`).
 4. Tap **Test connection** — this verifies `GET /api/health` and displays database status and latency.
 5. Tap **Save** and sign in with your real (or synthetic test) Shongi account.
 

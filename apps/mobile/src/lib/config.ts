@@ -1,10 +1,43 @@
 import Constants from "expo-constants";
+import * as Device from "expo-device";
 import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 
 export type ShongiAppEnv = "development" | "staging" | "production";
 
+export const HOSTED_SHONGI_URL = "https://shongi-resen.vercel.app";
+
 const SERVER_URL_OVERRIDE_KEY = "shongi_server_url_override_v1";
+
+export function isLoopbackUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === "10.0.2.2" ||
+      host === "127.0.0.1" ||
+      host === "localhost" ||
+      host === "::1" ||
+      host === "0.0.0.0"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isPrivateOrLoopbackUrl(raw: string): boolean {
+  if (isLoopbackUrl(raw)) return true;
+  try {
+    const host = new URL(raw.trim()).hostname.toLowerCase();
+    return (
+      host.startsWith("192.168.") ||
+      host.startsWith("10.") ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
 
 interface ExtraConfig {
   shongiEnv?: string;
@@ -43,7 +76,16 @@ export async function loadServerUrlOverride(): Promise<string | null> {
   }
   try {
     const val = await SecureStore.getItemAsync(SERVER_URL_OVERRIDE_KEY);
-    cachedOverrideUrl = val?.trim() || null;
+    const trimmed = val?.trim() || null;
+    // Physical phones can never reach emulator/simulator loopback addresses (e.g. 10.0.2.2)
+    if (trimmed && Device.isDevice && isLoopbackUrl(trimmed)) {
+      cachedOverrideUrl = null;
+      await SecureStore.deleteItemAsync(SERVER_URL_OVERRIDE_KEY).catch(
+        () => undefined
+      );
+    } else {
+      cachedOverrideUrl = trimmed;
+    }
   } catch {
     cachedOverrideUrl = null;
   }
@@ -121,25 +163,39 @@ export async function clearServerUrlOverride(): Promise<void> {
 }
 
 /**
- * Resolves the active Shongi backend API base URL without EVER silently
- * redirecting development or staging builds to production.
+ * Resolves the active Shongi backend API base URL.
+ * - Real physical phones (`Device.isDevice === true`) never fall back to
+ *   emulator-only loopback addresses like `10.0.2.2`, preventing connection timeouts.
+ * - Staging and production default to the hosted Shongi deployment.
  */
 export function getApiBaseUrl(): string {
   const env = getAppEnv();
   if (env !== "production" && overrideLoaded && cachedOverrideUrl) {
-    return cachedOverrideUrl;
+    if (!(Device.isDevice && isLoopbackUrl(cachedOverrideUrl))) {
+      return cachedOverrideUrl;
+    }
   }
 
   const configured = normalizeBaseUrl(
     process.env.EXPO_PUBLIC_SHONGI_API_BASE_URL || getExtra().apiBaseUrl || ""
   );
-  if (configured) return configured;
-
-  if (env === "production") {
-    return "https://shongi.app";
+  if (configured) {
+    if (Device.isDevice && isLoopbackUrl(configured)) {
+      return HOSTED_SHONGI_URL;
+    }
+    return configured;
   }
 
-  // Sensible local emulator/simulator default for development/staging when unconfigured
+  if (env === "production" || env === "staging") {
+    return HOSTED_SHONGI_URL;
+  }
+
+  // Real physical devices in development default to hosted Shongi so they never hang on 10.0.2.2
+  if (Device.isDevice) {
+    return HOSTED_SHONGI_URL;
+  }
+
+  // Emulator/simulator local default when unconfigured
   if (Platform.OS === "android") {
     return "http://10.0.2.2:3000";
   }
@@ -148,7 +204,7 @@ export function getApiBaseUrl(): string {
 
 export function isServerExplicitlyConfigured(): boolean {
   const env = getAppEnv();
-  if (env === "production") return true;
+  if (env === "production" || env === "staging") return true;
   if (cachedOverrideUrl) return true;
   const configured = (
     process.env.EXPO_PUBLIC_SHONGI_API_BASE_URL ||

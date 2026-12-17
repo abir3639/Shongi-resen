@@ -8,12 +8,13 @@ Updated: 2026-12-17
 
 - **Artifact Path**: `apps/mobile/artifacts/shongi-preview-v0.1.0.apk` (gitignored binary artifact ready for local phone testing)
 - **Package ID**: `com.shongi.app.preview` (`EXPO_PUBLIC_SHONGI_ENV=staging`)
+- **Default Backend URL**: `https://shongi-resen.vercel.app` (physical devices never fall back to emulator loopback `10.0.2.2`)
 - **Version**: `0.1.0` (`versionCode: 1`, `minSdkVersion: 24`, `targetSdkVersion: 35`, `compileSdkVersion: 35`)
-- **Size**: `77,708,544 bytes` (`74.11 MB`)
-- **SHA-256**: `2ED0A666E3B3C28BDA87B07E7920C46D7263D0149EF41C7052E85E042DE2083A`
+- **Size**: `77,790,180 bytes` (`74.19 MB`)
+- **SHA-256**: `283A9599EA29B06A69AFAA88E410BA3FFB94DA9D053F7B95B9CB52A74A9CFB8E`
 - **Verified APK Internals (Zip Inspection)**:
   - `AndroidManifest.xml`: Present
-  - Standalone Hermes JS Bundle (`assets/index.android.bundle`): Present (no Metro dev server required at runtime)
+  - Standalone Hermes JS Bundle (`assets/index.android.bundle`, `2,650,300 bytes`): Verified contains `https://shongi-resen.vercel.app`, native Cyera opening stage copy, Kivo welcome overview copy, and `shongi_mobile_intro_seen_v1`
   - Embedded Bengali Font (`NotoSansBengali-Regular.ttf`): Present
   - DEX Files: `3` (`classes.dex` .. `classes3.dex`)
   - Native ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`
@@ -33,6 +34,7 @@ Updated: 2026-12-17
 | **M5 — Adda Living Veranda, Games & Voice** | Living Veranda SVG + Simple View toggle, AI Companion (Tuni), Family Ludo, 9 nostalgic Bengali Courtyard games, Leisure stories, Memories & Family Letters, `VoiceRecorderCard` (`expo-av` cleanup + mic-denied text fallback), Today lazy Family Moments/Mood/Garden | **DONE** | `apps/mobile/__tests__/m5-adda-voice-games.test.tsx` PASS (`2/2`) + Live M7 matrix Scenario 1 |
 | **M6 — Native Push & Local Medicine Alarms** | Android `shongi-sos-urgent` (`MAX`) & `shongi-routine` channels, `/api/push/mobile-register`, notification tap deep links (`sanitizeShongiDeepLink`), privacy-safe on-device local daily medicine alarms reconciled on confirm/skip/snooze/logout | **DONE** | `apps/mobile/__tests__/m6-sync-notifications-offline.test.tsx` PASS (`2/2`) |
 | **M7 — Regressions, Matrix, Preview APK & Docs** | Full mobile `typecheck`/`lint`/`test`, live 9-scenario multi-account cross-platform matrix, full existing website regression checks, standalone Android Preview APK build & inspection, `SETUP.md`, `RELEASE_CHECKLIST.md`, `PARITY.md`, `PROGRESS.md` | **DONE** | `6/6` Mobile Jest suites (`18/18`), `20/20` Web/Backend Vitest suites (`58/58`), `next build` (113 routes), `npm run test:e2e` (`ALL_E2E_FLOWS_AND_SCREENSHOTS_PASSED`), `caregiver-7phase.spec.mjs` (`ALL 7-PHASE CROSS-ROLE E2E & VISUAL SCREENSHOT CHECKS PASSED!`), `M7_9_SCENARIO_MATRIX=PASS`, Standalone APK built & verified |
+| **M8 — Native Opening Animation, Kivo Welcome Page & Hosted Login Fix** | Native `react-native-svg` Cyera 8-beat purple opening sequence (`MobileCyeraOpeningStage` + 3D rotating cel-shaded Care Pod + diagonal wipe + replayable story), full Kivo-inspired native Welcome page (`MobileKivoWelcomeOverview`), shared `packages/shared/opening-copy.ts`, physical-device hosted default (`https://shongi-resen.vercel.app`) eliminating `10.0.2.2` login timeouts, reusable `ServerConfigModal` on Welcome/Sign-In/Sign-Up | **DONE** | `7/7` Mobile Jest suites (`23/23`), `apps/mobile` `typecheck` & `lint` PASS, root `typecheck` & `lint` PASS, live hosted API probe (`200 OK` health + `725ms` warm mobile refresh), updated standalone preview APK built & verified (`74.19 MB`) |
 
 ---
 
@@ -58,6 +60,6 @@ Updated: 2026-12-17
 | Surface | Verification Level Achieved | What Remains Outside This Windows Machine |
 |---|---|---|
 | **Shared Contracts & Backend APIs** | Verified live on SQLite + Postgres (PGlite + RLS) + real Next.js server | Applying `20261217000600_mobile_push_devices.sql` to hosted Supabase (user-controlled) |
-| **Mobile TypeScript, Logic, UI & Offline Flows** | Verified via `tsc --noEmit`, `eslint .`, `6/6` Jest/RNTL suites (`18/18` tests), and live Mobile+Web E2E scripts | — |
-| **Android Standalone Preview APK** | Compiled, bundled with Hermes + `NotoSansBengali-Regular.ttf`, signed for preview install, and verified via ZIP/SHA-256 inspection (`74.11 MB`) | Physical Android phone install & live hardware test (`adb devices` returned 0 connected devices and 0 local AVD images installed) |
+| **Mobile TypeScript, Logic, UI & Offline Flows** | Verified via `tsc --noEmit`, `eslint .`, `7/7` Jest/RNTL suites (`23/23` tests), and live Mobile+Web E2E scripts | — |
+| **Android Standalone Preview APK** | Compiled, bundled with Hermes + `NotoSansBengali-Regular.ttf` + hosted default `https://shongi-resen.vercel.app`, signed for preview install, and verified via ZIP/SHA-256 inspection (`74.19 MB`) | Physical Android phone install & live hardware test (`adb devices` returned 0 connected devices and 0 local AVD images installed) |
 | **iOS Native App** | Complete Expo Router + iOS permission descriptions (`app.config.ts`) + iOS-safe APIs & Safe Area handling authored and typechecked | Requires macOS + Xcode + Apple Developer signing (or EAS Build cloud) and physical iPhone / TestFlight testing |

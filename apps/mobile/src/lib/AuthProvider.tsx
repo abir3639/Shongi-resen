@@ -394,6 +394,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }>("/api/auth/login", {
         method: "POST",
         skipAuth: true,
+        timeoutMs: 25000,
         body: {
           email: email.trim().toLowerCase(),
           password,
@@ -415,7 +416,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await writeSecureSession(stored);
       setProfile(res.profile);
       setLanguage(res.profile.language);
-      await fetchFreshPayload(res.profile);
+      await fetchFreshPayload(res.profile).catch(() => undefined);
       await updatePendingCount(res.profile.id);
       mobileRealtime.start();
       registerDeviceForPushNotifications().catch(() => undefined);
@@ -447,6 +448,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }>("/api/auth/signup", {
         method: "POST",
         skipAuth: true,
+        timeoutMs: 25000,
         body: {
           ...input,
           email: input.email.trim().toLowerCase(),

@@ -60,8 +60,15 @@ describe("Milestone M2 — Role Onboarding, Invites, Parent More Order, Consent 
     };
   });
 
-  it("renders Welcome with both Parent and Caregiver choices + dev Server URL switcher", () => {
-    const { getByTestId } = render(wrap(<WelcomeScreen />));
+  it("renders Welcome with both Parent and Caregiver choices + dev Server URL switcher", async () => {
+    const { getByTestId, queryByTestId } = render(wrap(<WelcomeScreen />));
+    const skipBtn = queryByTestId("opening-skip-btn");
+    if (skipBtn) {
+      fireEvent.press(skipBtn);
+      await waitFor(() => {
+        expect(queryByTestId("mobile-opening-stage")).toBeNull();
+      });
+    }
     fireEvent.press(getByTestId("welcome-role-parent"));
     expect(mockPush).toHaveBeenCalledWith("/(auth)/sign-up?role=guardian");
     fireEvent.press(getByTestId("welcome-role-caregiver"));

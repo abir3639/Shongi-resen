@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/lib/AuthProvider";
 import { useA11yTheme } from "@/theme/A11yThemeProvider";
 import {
@@ -10,7 +11,16 @@ import {
   ShongiText,
   SlidingSegmentTrack,
 } from "@/components/ShongiUI";
+import { ServerConfigModal } from "@/components/ServerConfigModal";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
+import {
+  getApiBaseUrl,
+  getAppEnv,
+  HOSTED_SHONGI_URL,
+  isPrivateOrLoopbackUrl,
+  setServerUrlOverride,
+} from "@/lib/config";
+import { ShongiApiError } from "@/lib/api-client";
 import type { UserRole } from "@shongi/shared";
 
 export default function SignUpScreen() {
@@ -18,6 +28,7 @@ export default function SignUpScreen() {
   const params = useLocalSearchParams<{ role?: string }>();
   const { signUp } = useAuth();
   const { palette, prefs, isBengali } = useA11yTheme();
+  const appEnv = getAppEnv();
 
   const [role, setRole] = useState<UserRole>(
     params.role === "caregiver" ? "caregiver" : "guardian"
@@ -32,9 +43,13 @@ export default function SignUpScreen() {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [isNetworkFailure, setIsNetworkFailure] = useState(false);
+  const [serverModalOpen, setServerModalOpen] = useState(false);
+  const [activeServerUrl, setActiveServerUrl] = useState(getApiBaseUrl());
 
   const handleSubmit = async () => {
     setError("");
+    setIsNetworkFailure(false);
     if (!fullName.trim() || !email.trim() || password.length < 8) {
       setError(
         isBengali
@@ -66,11 +81,28 @@ export default function SignUpScreen() {
         router.replace("/(auth)/onboarding" as never);
       }
     } catch (err) {
+      const netErr =
+        err instanceof ShongiApiError
+          ? err.isNetworkError
+          : err instanceof Error &&
+            /timed out|network|fetch|connect/i.test(err.message);
+      setIsNetworkFailure(netErr);
       setError(
         err instanceof Error ? err.message : "Could not create account."
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleUseHostedCloud = async () => {
+    try {
+      const saved = await setServerUrlOverride(HOSTED_SHONGI_URL);
+      setActiveServerUrl(saved);
+      setError("");
+      setIsNetworkFailure(false);
+    } catch {
+      setServerModalOpen(true);
     }
   };
 
@@ -159,9 +191,46 @@ export default function SignUpScreen() {
 
         {error ? (
           <ShongiCard tone="danger">
-            <ShongiText size={14} weight="700" color={palette.sosRed}>
-              {error}
-            </ShongiText>
+            <View style={{ gap: 10 }}>
+              <ShongiText size={14} weight="700" color={palette.sosRed}>
+                {error}
+              </ShongiText>
+              {isNetworkFailure ? (
+                <ShongiText size={12} color={palette.inkSecondary} bengali={false}>
+                  {isBengali
+                    ? `বর্তমান সার্ভার: ${activeServerUrl}`
+                    : `Attempted server: ${activeServerUrl}`}
+                </ShongiText>
+              ) : null}
+              {isNetworkFailure && appEnv !== "production" ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  {isPrivateOrLoopbackUrl(activeServerUrl) ? (
+                    <ShongiButton
+                      testID="sign-up-use-hosted-btn"
+                      label={
+                        isBengali
+                          ? "সঙ্গী ক্লাউড ব্যবহার করুন"
+                          : "Use Hosted Cloud"
+                      }
+                      onPress={() => void handleUseHostedCloud()}
+                      variant="primary"
+                      size="md"
+                      icon="cloud-done-outline"
+                    />
+                  ) : null}
+                  <ShongiButton
+                    testID="sign-up-switch-server-btn"
+                    label={
+                      isBengali ? "সার্ভার পরিবর্তন করুন" : "Check / Switch Server"
+                    }
+                    onPress={() => setServerModalOpen(true)}
+                    variant="secondary"
+                    size="md"
+                    icon="server-outline"
+                  />
+                </View>
+              ) : null}
+            </View>
           </ShongiCard>
         ) : null}
 
@@ -177,7 +246,45 @@ export default function SignUpScreen() {
           onPress={() => router.replace("/(auth)/sign-in" as never)}
           variant="ghost"
         />
+
+        {appEnv !== "production" ? (
+          <Pressable
+            testID="sign-up-server-pill"
+            onPress={() => setServerModalOpen(true)}
+            accessibilityRole="button"
+            style={[
+              styles.serverPill,
+              {
+                backgroundColor: palette.surfaceMuted,
+                borderColor: palette.border,
+              },
+            ]}
+          >
+            <Ionicons name="server-outline" size={14} color={palette.orange} />
+            <ShongiText
+              size={12}
+              color={palette.inkSecondary}
+              bengali={false}
+              style={{ flexShrink: 1 }}
+            >
+              Server: {activeServerUrl}
+            </ShongiText>
+            <ShongiText size={12} weight="700" color={palette.orange}>
+              {isBengali ? "পরিবর্তন" : "Change"}
+            </ShongiText>
+          </Pressable>
+        ) : null}
       </ScrollView>
+
+      <ServerConfigModal
+        visible={serverModalOpen}
+        onClose={() => setServerModalOpen(false)}
+        onSaved={(savedUrl) => {
+          setActiveServerUrl(savedUrl);
+          setError("");
+          setIsNetworkFailure(false);
+        }}
+      />
     </View>
   );
 }
@@ -191,5 +298,16 @@ const styles = StyleSheet.create({
     borderRadius: SHONGI_RADII.md,
     paddingHorizontal: 14,
     fontSize: 16,
+  },
+  serverPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: SHONGI_RADII.pill,
+    borderWidth: 1,
+    marginTop: 4,
   },
 });

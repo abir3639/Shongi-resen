@@ -32,7 +32,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const iosBundleId = androidPackage;
   const apiBaseUrl =
     process.env.EXPO_PUBLIC_SHONGI_API_BASE_URL?.trim() ||
-    (isProd ? "https://shongi.app" : "");
+    (isProd || isStaging ? "https://shongi-resen.vercel.app" : "");
 
   return {
     ...config,
@@ -86,6 +86,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
           autoVerify: isProd,
           data: [
             { scheme: "shongi" },
+            { scheme: "https", host: "shongi-resen.vercel.app", pathPrefix: "/invite" },
+            { scheme: "https", host: "shongi-resen.vercel.app", pathPrefix: "/parent" },
+            { scheme: "https", host: "shongi-resen.vercel.app", pathPrefix: "/caregiver" },
             { scheme: "https", host: "shongi.app", pathPrefix: "/invite" },
             { scheme: "https", host: "shongi.app", pathPrefix: "/parent" },
             { scheme: "https", host: "shongi.app", pathPrefix: "/caregiver" },
