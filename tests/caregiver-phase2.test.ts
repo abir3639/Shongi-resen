@@ -1,6 +1,5 @@
-import fs from "node:fs";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TEST_BACKENDS, createBackendHarness } from "./helpers/test-backend";
 import {
   evaluateParentStatus,
   formatDualTimezoneDates,
@@ -8,7 +7,6 @@ import {
 } from "@/lib/caregiver-status";
 import { NOTIFICATION_PRESET_MATRICES } from "@/lib/domain/caregiver-types";
 import type { CaregiverParentSummary, SosIncident } from "@/lib/domain/types";
-import { createAccountLocal } from "@/lib/server/auth";
 import {
   createMedicationSchedule,
   createPoolInvitation,
@@ -18,7 +16,6 @@ import {
   redeemInvitation,
   updateGuardianGrant,
 } from "@/lib/server/care-service";
-import { setTestPgExecutor } from "@/lib/server/db";
 import {
   createAndDispatchNotification,
   getNotificationPreferences,
@@ -31,7 +28,6 @@ import {
   listActiveSosForCaregiver,
   triggerSosIncident,
 } from "@/lib/server/sos-service";
-import { resetDbConnectionForTests } from "@/lib/server/sqlite-db";
 import { getLocalDateInTimezone } from "@/lib/timezone";
 
 function makeSummary(
@@ -163,32 +159,15 @@ describe("Phase 2 — Status Precedence Engine & London/Dhaka Midnight Dates", (
   });
 });
 
-describe("Phase 2 — Notification Matrix, Stale Cancellation, Self-Test & Atomic SOS Coordination", () => {
-  const DB_PATH = path.join(
-    process.cwd(),
-    ".shongi-local",
-    `vitest-cg-p2-${process.pid}.sqlite`
-  );
+describe.each(TEST_BACKENDS)("Phase 2 — Notification Matrix, Stale Cancellation, Self-Test & Atomic SOS Coordination [%s]", (backend) => {
+  const harness = createBackendHarness(backend, "cg-p2");
 
-  beforeAll(() => {
-    setTestPgExecutor(null);
-    process.env.SHONGI_LOCAL_DB_PATH = DB_PATH;
-    resetDbConnectionForTests();
-  });
+  beforeAll(() => harness.start());
 
-  afterAll(() => {
-    resetDbConnectionForTests();
-    for (const suffix of ["", "-wal", "-shm"]) {
-      try {
-        fs.unlinkSync(`${DB_PATH}${suffix}`);
-      } catch {
-        // ignore missing sidecars
-      }
-    }
-  });
+  afterAll(() => harness.stop());
 
   it("enforces per-parent matrix, quiet hours, duplicate suppression, stale cancellation on late confirm, safe self-test, simultaneous SOS & atomic responder handover", async () => {
-    const { profile: ma } = await createAccountLocal({
+    const { profile: ma } = await harness.createAccount({
       email: "p2-ma@example.com",
       password: "Password123!",
       role: "guardian",
@@ -196,7 +175,7 @@ describe("Phase 2 — Notification Matrix, Stale Cancellation, Self-Test & Atomi
       displayName: "Ma",
       timezone: "Asia/Dhaka",
     });
-    const { profile: baba } = await createAccountLocal({
+    const { profile: baba } = await harness.createAccount({
       email: "p2-baba@example.com",
       password: "Password123!",
       role: "guardian",
@@ -204,7 +183,7 @@ describe("Phase 2 — Notification Matrix, Stale Cancellation, Self-Test & Atomi
       displayName: "Baba",
       timezone: "Asia/Dhaka",
     });
-    const { profile: mim } = await createAccountLocal({
+    const { profile: mim } = await harness.createAccount({
       email: "p2-mim@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -212,7 +191,7 @@ describe("Phase 2 — Notification Matrix, Stale Cancellation, Self-Test & Atomi
       displayName: "Mim",
       timezone: "Europe/London",
     });
-    const { profile: rafi } = await createAccountLocal({
+    const { profile: rafi } = await harness.createAccount({
       email: "p2-rafi@example.com",
       password: "Password123!",
       role: "caregiver",

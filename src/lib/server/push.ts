@@ -94,8 +94,27 @@ function resolveMatrixCategoryEnabled(
 /**
  * Checks whether a Caregiver still has active consent + preference allows delivery,
  * inserts an inbox notification, and dispatches a lock-screen-safe Web Push if configured.
+ *
+ * Phase 8: notifications are side effects that run AFTER the primary write has
+ * committed (task created, appointment saved, SOS raised). A failure here must
+ * never turn a successful action into an HTTP 500 — that made clients retry and
+ * create duplicates. Failures are logged and the caller continues.
  */
 export async function createAndDispatchNotification(
+  input: CreateNotificationInput
+): Promise<AppNotification | null> {
+  try {
+    return await createAndDispatchNotificationUnsafe(input);
+  } catch (err) {
+    console.error(
+      `[notifications] could not create/dispatch ${input.category} notification:`,
+      err instanceof Error ? err.message : err
+    );
+    return null;
+  }
+}
+
+async function createAndDispatchNotificationUnsafe(
   input: CreateNotificationInput
 ): Promise<AppNotification | null> {
   const now = input.nowOverride ?? new Date();
@@ -381,15 +400,15 @@ export async function listNotificationsForUser(
          OR (
            g.status = 'approved'
            AND (
-             (n.category = 'medicines' AND g.share_medicines = TRUE)
+             (n.category IN ('medicines', 'appointments', 'refills') AND g.share_medicines = TRUE)
              OR (n.category = 'meals' AND g.share_meals = TRUE)
              OR (n.category = 'games' AND g.share_games = TRUE)
              OR (n.category = 'check_ins' AND g.share_check_ins = TRUE)
-             OR (n.category IN ('sos', 'nudges') AND g.share_emergency = TRUE)
-             OR n.category = 'nudges'
+             OR (n.category = 'sos' AND g.share_emergency = TRUE)
+             OR n.category IN ('nudges', 'tasks')
            )
          )
-         OR n.category IN ('invites', 'moments', 'memories', 'garden', 'fun', 'tasks', 'system_test')
+         OR n.category IN ('invites', 'moments', 'memories', 'garden', 'fun', 'letters', 'ludo', 'adda', 'system_test')
        )
      ORDER BY n.created_at_utc DESC
      LIMIT 50`,

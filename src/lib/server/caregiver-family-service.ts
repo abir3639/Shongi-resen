@@ -59,6 +59,36 @@ async function getCaregiverAccessForGuardian(
   };
 }
 
+/**
+ * Phase 8: every user id supplied by a client (task owner/backup, assignee,
+ * coverage assignee, appointment assignee) must be an active caregiver with an
+ * approved grant for the SAME parent and pool. Prevents cross-family
+ * notifications, name enumeration and data leaks via arbitrary ids.
+ */
+export async function assertSameCareCircle(
+  guardianId: string,
+  poolId: string,
+  targetUserId: string | null | undefined,
+  fieldLabel = "assignee"
+): Promise<void> {
+  if (!targetUserId) return;
+  const row = await dbQueryOne<{ ok: number }>(
+    `SELECT 1 AS ok
+     FROM guardian_sharing_grants g
+     JOIN pool_memberships cm ON cm.pool_id = g.pool_id AND cm.user_id = g.caregiver_id AND cm.status = 'active'
+     WHERE g.guardian_id = ? AND g.pool_id = ? AND g.caregiver_id = ? AND g.status = 'approved'
+     LIMIT 1`,
+    [guardianId, poolId, targetUserId]
+  );
+  if (!row) {
+    throw new AuthError(
+      `The selected ${fieldLabel} is not an approved member of this parent's care circle.`,
+      400,
+      "NOT_IN_CARE_CIRCLE"
+    );
+  }
+}
+
 async function getAllCaregiverAccesses(
   caregiverId: string
 ): Promise<ActiveGrantAccess[]> {
@@ -238,6 +268,11 @@ export async function createCareTask(
   const nowIso = new Date().toISOString();
   const ownerId = input.ownerId?.trim() || null;
   const backupId = input.backupId?.trim() || null;
+  await assertSameCareCircle(input.guardianId, access.poolId, ownerId, "task owner");
+  await assertSameCareCircle(input.guardianId, access.poolId, backupId, "backup person");
+  if (input.dueAtUtc && Number.isNaN(Date.parse(input.dueAtUtc))) {
+    throw new AuthError("Due time is not a valid date.", 400);
+  }
   const status: CareTaskStatus = ownerId ? "assigned" : "open";
   const tz = normalizeTimezone(input.dueTimezone || user.timezone || "Asia/Dhaka");
   const dueLocalDate = input.dueAtUtc
@@ -431,6 +466,11 @@ export async function performCareTaskAction(
         );
       }
     } else if (input.action === "decline") {
+      // Only the current owner (or an unassigned task) can be declined; otherwise
+      // the status would flip to 'open' while someone else still owns it.
+      if (task.owner_id && task.owner_id !== user.id) {
+        throw new AuthError("Only the person assigned can decline this task.", 409);
+      }
       await tx.execute(
         `UPDATE care_tasks
          SET status = 'open',
@@ -441,8 +481,8 @@ export async function performCareTaskAction(
         [user.id, nowIso, taskId]
       );
     } else if (input.action === "reschedule") {
-      if (!input.dueAtUtc) {
-        throw new AuthError("New due time is required to reschedule.", 400);
+      if (!input.dueAtUtc || Number.isNaN(Date.parse(input.dueAtUtc))) {
+        throw new AuthError("A valid new due time is required to reschedule.", 400);
       }
       const nextTz = input.dueTimezone
         ? normalizeTimezone(input.dueTimezone)
@@ -483,6 +523,21 @@ export async function performCareTaskAction(
         throw new AuthError("Local helpers cannot reassign tasks.", 403);
       }
       const nextOwner = input.ownerId?.trim() || null;
+      if (nextOwner) {
+        const member = await tx.queryOne<{ ok: number }>(
+          `SELECT 1 AS ok FROM guardian_sharing_grants g
+           JOIN pool_memberships cm ON cm.pool_id = g.pool_id AND cm.user_id = g.caregiver_id AND cm.status = 'active'
+           WHERE g.guardian_id = ? AND g.pool_id = ? AND g.caregiver_id = ? AND g.status = 'approved' LIMIT 1`,
+          [task.guardian_id, task.pool_id, nextOwner]
+        );
+        if (!member) {
+          throw new AuthError(
+            "The selected person is not an approved member of this parent's care circle.",
+            400,
+            "NOT_IN_CARE_CIRCLE"
+          );
+        }
+      }
       await tx.execute(
         `UPDATE care_tasks
          SET owner_id = ?, status = ?, version = version + 1, updated_at_utc = ?
@@ -617,9 +672,20 @@ export async function createCoverageRequest(
   if (!access) {
     throw new AuthError("Approved parent link required.", 403);
   }
-  if (Date.parse(input.endAtUtc) <= Date.parse(input.startAtUtc)) {
+  const startMs = Date.parse(input.startAtUtc);
+  const endMs = Date.parse(input.endAtUtc);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+    throw new AuthError("Coverage start and end must be valid dates.", 400);
+  }
+  if (endMs <= startMs) {
     throw new AuthError("Coverage end time must be after start time.", 400);
   }
+  await assertSameCareCircle(
+    input.guardianId,
+    access.poolId,
+    input.assigneeId?.trim() || null,
+    "coverage person"
+  );
 
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
@@ -678,7 +744,7 @@ export async function respondToCoverageRequest(
 
   if (Date.parse(row.end_at_utc) <= now.getTime()) {
     await dbExecute(
-      "UPDATE caregiver_coverage_requests SET status = 'expired' WHERE id = ?",
+      "UPDATE caregiver_coverage_requests SET status = 'expired' WHERE id = ? AND status IN ('pending', 'accepted')",
       [coverageId]
     );
     throw new AuthError("This coverage period has already expired.", 409);
@@ -850,6 +916,22 @@ export async function createFamilyCoordinationNote(
     { noteId: id, guardianId: input.guardianId }
   );
 
+  // Phase 8: also deliver inbox notifications to selected siblings (never the parent)
+  for (const rid of cleanRecipients) {
+    await createAndDispatchNotification({
+      recipientId: rid,
+      guardianId: input.guardianId,
+      category: "tasks",
+      priority: "routine",
+      titleEn: `${user.displayName} shared a family coordination note`,
+      titleBn: `${user.displayName} একটি পারিবারিক সমন্বয় নোট লিখেছেন`,
+      bodyEn: bodyText.slice(0, 140),
+      bodyBn: bodyText.slice(0, 140),
+      deepLink: `/caregiver?tab=family&parent=${input.guardianId}`,
+      dedupeKey: `coord-note:${id}:${rid}`,
+    });
+  }
+
   const notes = await listFamilyCoordinationNotes(user, input.guardianId);
   return notes.find((n) => n.id === id)!;
 }
@@ -883,6 +965,12 @@ export async function computeGoodTimeToCall(
   guardianId: string,
   now = new Date()
 ): Promise<GoodTimeToCallResult> {
+  // Phase 8: require an approved, active link before revealing a parent's
+  // name, timezone or shared call window (previously an IDOR).
+  const access = await getCaregiverAccessForGuardian(caregiverId, guardianId);
+  if (!access) {
+    throw new AuthError("Approved parent link required.", 403);
+  }
   const [cgProfile, parentProfile, cgAvail, parentAvail] = await Promise.all([
     dbQueryOne<{ timezone: string }>(
       "SELECT timezone FROM profiles WHERE id = ?",

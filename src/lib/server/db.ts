@@ -194,8 +194,9 @@ async function ensurePgBootstrap(
           END IF;
           ALTER TABLE public.notifications ADD CONSTRAINT notifications_category_check
             CHECK (category IN (
-              'sos', 'medicines', 'meals', 'games', 'check_ins', 'invites', 'nudges',
-              'moments', 'memories', 'garden', 'fun'
+              'sos', 'medicines', 'meals', 'games', 'check_ins', 'emergency', 'invites', 'nudges',
+              'moments', 'memories', 'garden', 'fun', 'letters', 'ludo', 'adda',
+              'appointments', 'refills', 'tasks', 'system_test'
             ));
         EXCEPTION WHEN undefined_table THEN NULL;
         END $$;
@@ -583,8 +584,9 @@ async function ensurePgBootstrap(
           END IF;
           ALTER TABLE public.notifications ADD CONSTRAINT notifications_category_check
             CHECK (category IN (
-              'sos', 'medicines', 'meals', 'games', 'check_ins', 'invites', 'nudges',
-              'moments', 'memories', 'garden', 'fun', 'letters', 'ludo', 'adda'
+              'sos', 'medicines', 'meals', 'games', 'check_ins', 'emergency', 'invites', 'nudges',
+              'moments', 'memories', 'garden', 'fun', 'letters', 'ludo', 'adda',
+              'appointments', 'refills', 'tasks', 'system_test'
             ));
         EXCEPTION WHEN undefined_table THEN NULL;
         END $$;
@@ -775,7 +777,8 @@ async function ensurePgBootstrap(
           ADD COLUMN IF NOT EXISTS bengali_calendar_opt_in boolean NOT NULL DEFAULT false,
           ADD COLUMN IF NOT EXISTS ramadan_routine_opt_in boolean NOT NULL DEFAULT false,
           ADD COLUMN IF NOT EXISTS analytics_consent boolean NOT NULL DEFAULT false,
-          ADD COLUMN IF NOT EXISTS ai_processing_consent boolean NOT NULL DEFAULT true
+          ADD COLUMN IF NOT EXISTS ai_processing_consent boolean NOT NULL DEFAULT true,
+          ADD COLUMN IF NOT EXISTS deleted_at timestamptz
       `);
       await runRaw(`
         ALTER TABLE public.guardian_sharing_grants

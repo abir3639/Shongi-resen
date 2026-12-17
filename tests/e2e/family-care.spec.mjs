@@ -137,6 +137,17 @@ async function main() {
     cwd: process.cwd(),
     env: {
       ...process.env,
+      // PHASE8_ISOLATED_ENV: never let local E2E reach hosted Supabase/Postgres or Gemini
+      SHONGI_BACKEND_MODE: "sqlite",
+      GEMINI_API_KEY: "",
+      POSTGRES_URL: "",
+      POSTGRES_PRISMA_URL: "",
+      POSTGRES_URL_NON_POOLING: "",
+      DATABASE_URL: "",
+      NEXT_PUBLIC_SUPABASE_URL: "",
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "",
+      SUPABASE_SERVICE_ROLE_KEY: "",
+      VAPID_PRIVATE_KEY: "",
       PORT: String(PORT),
       SHONGI_LOCAL_DB_PATH: DB_PATH,
       SHONGI_EXPOSE_DEV_CODES: "true",

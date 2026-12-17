@@ -166,15 +166,32 @@ export function GuardianTodayView() {
 
   async function handleNudgeRespond(
     nudgeId: string,
-    responseKey: "okay" | "took_it" | "call_later"
+    responseKey: "okay" | "took_it" | "call_later",
+    note?: string
   ) {
-    await fetch(`/api/guardian/nudges/${nudgeId}/respond`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ responseKey }),
-    });
-    await refreshSessionAndData();
-    notify(isBn ? "উত্তর পাঠানো হয়েছে।" : "Reply sent to family.");
+    try {
+      const res = await fetch(`/api/guardian/nudges/${nudgeId}/respond`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ responseKey, note }),
+      });
+      if (!res.ok) {
+        notify(
+          isBn
+            ? "উত্তর পাঠানো যায়নি। আবার চেষ্টা করুন।"
+            : "Could not send reply. Please try again."
+        );
+        return;
+      }
+      await refreshSessionAndData();
+      notify(isBn ? "উত্তর পাঠানো হয়েছে।" : "Reply sent to family.");
+    } catch {
+      notify(
+        isBn
+          ? "ইন্টারনেট সংযোগ নেই। আবার চেষ্টা করুন।"
+          : "No connection. Please try again."
+      );
+    }
   }
 
   async function handleSaveCity(
@@ -300,29 +317,75 @@ export function GuardianTodayView() {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => void handleNudgeRespond(openNudge.id, "okay")}
-                className="kivo-primary-cta min-h-11 px-4 rounded-[14px] text-sm font-bold cursor-pointer"
-              >
-                {isBn ? "আমি ভালো আছি" : "I'm okay"}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleNudgeRespond(openNudge.id, "took_it")}
-                className="min-h-11 px-4 rounded-[14px] bg-white border border-[#EAEAEA] text-[#191919] text-sm font-bold cursor-pointer"
-              >
-                {isBn ? "ওষুধ খেয়েছি" : "Took medicine"}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void handleNudgeRespond(openNudge.id, "call_later")
-                }
-                className="min-h-11 px-4 rounded-[14px] bg-white border border-[#EAEAEA] text-[#191919] text-sm font-bold cursor-pointer"
-              >
-                {isBn ? "পরে কথা বলব" : "Call soon"}
-              </button>
+              {openNudge.presetKey === "thinking_of_you" ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleNudgeRespond(
+                        openNudge.id,
+                        "okay",
+                        isBn ? "ভালো আছি" : "I'm doing well"
+                      )
+                    }
+                    className="kivo-primary-cta min-h-11 px-4 rounded-[14px] text-sm font-bold cursor-pointer"
+                  >
+                    {isBn ? "ভালো আছি" : "I'm doing well"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleNudgeRespond(
+                        openNudge.id,
+                        "call_later",
+                        isBn ? "কথা বলতে চাই" : "I'd love to talk"
+                      )
+                    }
+                    className="min-h-11 px-4 rounded-[14px] bg-white border border-[#EAEAEA] text-[#191919] text-sm font-bold cursor-pointer"
+                  >
+                    {isBn ? "কথা বলতে চাই" : "I'd love to talk"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleNudgeRespond(
+                        openNudge.id,
+                        "okay",
+                        isBn ? "দোয়া রইলো" : "Sending blessings"
+                      )
+                    }
+                    className="min-h-11 px-4 rounded-[14px] bg-white border border-[#EAEAEA] text-[#191919] text-sm font-bold cursor-pointer"
+                  >
+                    {isBn ? "দোয়া রইলো" : "Sending blessings"}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleNudgeRespond(openNudge.id, "okay")}
+                    className="kivo-primary-cta min-h-11 px-4 rounded-[14px] text-sm font-bold cursor-pointer"
+                  >
+                    {isBn ? "আমি ভালো আছি" : "I'm okay"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleNudgeRespond(openNudge.id, "took_it")}
+                    className="min-h-11 px-4 rounded-[14px] bg-white border border-[#EAEAEA] text-[#191919] text-sm font-bold cursor-pointer"
+                  >
+                    {isBn ? "ওষুধ খেয়েছি" : "Took medicine"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleNudgeRespond(openNudge.id, "call_later")
+                    }
+                    className="min-h-11 px-4 rounded-[14px] bg-white border border-[#EAEAEA] text-[#191919] text-sm font-bold cursor-pointer"
+                  >
+                    {isBn ? "পরে কথা বলব" : "Call soon"}
+                  </button>
+                </>
+              )}
             </div>
           </section>
         )}

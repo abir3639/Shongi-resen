@@ -538,6 +538,12 @@ export function CaregiverSosPanel({
                 type="button"
                 disabled={isBusy}
                 onClick={async () => {
+                  const ok = window.confirm(
+                    isBn
+                      ? "নিশ্চিত করুন যে অভিভাবক নিরাপদ আছেন এবং জরুরি SOS বন্ধ করতে চান?"
+                      : "Confirm your parent is safe and mark this SOS resolved?"
+                  );
+                  if (!ok) return;
                   setBusyKey(`${incident.id}:resolve`);
                   try {
                     await onResolve(incident.id);

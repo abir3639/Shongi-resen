@@ -84,6 +84,8 @@ export function CaregiverExpensesAndConnectionPanel({
   const [celDate, setCelDate] = useState("");
   const [celMessage, setCelMessage] = useState("");
   const [savingCel, setSavingCel] = useState(false);
+  const [busyCelId, setBusyCelId] = useState<string | null>(null);
+  const [busyReimbId, setBusyReimbId] = useState<string | null>(null);
 
   // 4. Private Family Expense Ledger
   const [expenses, setExpenses] = useState<FamilyExpenseRecord[]>([]);
@@ -96,7 +98,9 @@ export function CaregiverExpensesAndConnectionPanel({
   const [expCat, setExpCat] = useState<ExpenseCategory>("medicine");
   const [expCustomCat, setExpCustomCat] = useState("");
   const [expDate, setExpDate] = useState(() =>
-    new Date().toISOString().slice(0, 10)
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: parentTz || "Asia/Dhaka",
+    }).format(new Date())
   );
   const [expCurrency, setExpCurrency] = useState("BDT");
   const [expAmountStr, setExpAmountStr] = useState("");
@@ -271,6 +275,10 @@ export function CaregiverExpensesAndConnectionPanel({
           isBn ? "শেয়ার করা যায়নি।" : "Could not save voice reminder."
         );
       }
+    } catch {
+      setVoiceStatus(
+        isBn ? "ইন্টারনেট সংযোগ নেই — শেয়ার করা যায়নি।" : "No connection — could not share voice reminder."
+      );
     } finally {
       setVoiceSaving(false);
     }
@@ -301,25 +309,66 @@ export function CaregiverExpensesAndConnectionPanel({
         notify(
           isBn ? "শুভেচ্ছা সময়সূচীতে সংরক্ষিত হয়েছে।" : "Celebration/greeting scheduled."
         );
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        notify(d.error || (isBn ? "শুভেচ্ছা সংরক্ষণ করা যায়নি।" : "Could not schedule greeting."));
       }
+    } catch {
+      notify(isBn ? "ইন্টারনেট সংযোগ নেই।" : "No connection.");
     } finally {
       setSavingCel(false);
     }
   }
 
   async function handleCancelCelebration(id: string) {
-    const res = await fetch("/api/caregiver/celebrations", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ celebrationId: id, action: "cancel" }),
-    });
-    if (res.ok) {
-      await loadData();
-      notify(
-        isBn
-          ? "নির্ধারিত শুভেচ্ছা বাতিল করা হয়েছে — এটি পাঠানো হবে না।"
-          : "Scheduled greeting cancelled — it will not be sent."
-      );
+    setBusyCelId(id);
+    try {
+      const res = await fetch("/api/caregiver/celebrations", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ celebrationId: id, action: "cancel" }),
+      });
+      if (res.ok) {
+        await loadData();
+        notify(
+          isBn
+            ? "নির্ধারিত শুভেচ্ছা বাতিল করা হয়েছে — এটি পাঠানো হবে না।"
+            : "Scheduled greeting cancelled — it will not be sent."
+        );
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        notify(d.error || (isBn ? "বাতিল করা যায়নি।" : "Could not cancel greeting."));
+      }
+    } catch {
+      notify(isBn ? "ইন্টারনেট সংযোগ নেই।" : "No connection.");
+    } finally {
+      setBusyCelId(null);
+    }
+  }
+
+  async function handleDispatchCelebrationNow(id: string) {
+    setBusyCelId(id);
+    try {
+      const res = await fetch("/api/caregiver/celebrations", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ celebrationId: id, action: "dispatch_now" }),
+      });
+      if (res.ok) {
+        await loadData();
+        notify(
+          isBn
+            ? "শুভেচ্ছা এখনই অভিভাবকের কাছে পাঠানো হয়েছে।"
+            : "Greeting delivered to your parent now."
+        );
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        notify(d.error || (isBn ? "পাঠানো যায়নি।" : "Could not send greeting."));
+      }
+    } catch {
+      notify(isBn ? "ইন্টারনেট সংযোগ নেই।" : "No connection.");
+    } finally {
+      setBusyCelId(null);
     }
   }
 
@@ -371,7 +420,12 @@ export function CaregiverExpensesAndConnectionPanel({
         setExpNotes("");
         await loadData();
         notify(isBn ? "পারিবারিক খরচ নথিভুক্ত হয়েছে।" : "Expense recorded in family ledger.");
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        notify(d.error || (isBn ? "খরচ সংরক্ষণ করা যায়নি।" : "Could not record expense."));
       }
+    } catch {
+      notify(isBn ? "ইন্টারনেট সংযোগ নেই।" : "No connection.");
     } finally {
       setSavingExp(false);
     }
@@ -381,14 +435,24 @@ export function CaregiverExpensesAndConnectionPanel({
     contributionId: string,
     current: "pending" | "reimbursed" | "waived"
   ) {
+    if (busyReimbId) return;
+    setBusyReimbId(contributionId);
     const next = current === "reimbursed" ? "pending" : "reimbursed";
-    const res = await fetch("/api/caregiver/expenses", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ contributionId, status: next }),
-    });
-    if (res.ok) {
-      await loadData();
+    try {
+      const res = await fetch("/api/caregiver/expenses", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contributionId, status: next }),
+      });
+      if (res.ok) {
+        await loadData();
+      } else {
+        notify(isBn ? "আপডেট করা যায়নি।" : "Could not update reimbursement status.");
+      }
+    } catch {
+      notify(isBn ? "ইন্টারনেট সংযোগ নেই।" : "No connection.");
+    } finally {
+      setBusyReimbId(null);
     }
   }
 
@@ -606,14 +670,26 @@ export function CaregiverExpensesAndConnectionPanel({
                   )}
                 </div>
                 {c.status === "scheduled" && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCancelCelebration(c.id)}
-                    className="min-h-9 px-2.5 rounded-[10px] bg-white border border-[#EAEAEA] text-[#C62828] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                  >
-                    <X className="h-3 w-3" />
-                    <span>{isBn ? "বাতিল" : "Cancel"}</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyCelId === c.id}
+                      onClick={() => void handleDispatchCelebrationNow(c.id)}
+                      className="min-h-9 px-2.5 rounded-[10px] bg-[#FFF1E6] border border-[#F3D9C4] text-[#C84400] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>{isBn ? "এখনই পাঠান" : "Send now"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyCelId === c.id}
+                      onClick={() => void handleCancelCelebration(c.id)}
+                      className="min-h-9 px-2.5 rounded-[10px] bg-white border border-[#EAEAEA] text-[#C62828] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <X className="h-3 w-3" />
+                      <span>{isBn ? "বাতিল" : "Cancel"}</span>
+                    </button>
+                  </div>
                 )}
               </div>
             ))}

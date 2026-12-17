@@ -30,7 +30,8 @@ export function CaregiverFirstUseCard({
   bundle: CaregiverProfileBundle | null;
   lang: AppLanguage;
   onSelectTab: (tab: CaregiverTab) => void;
-  onSendFirstGreeting: (guardianId: string) => Promise<void>;
+  /** Resolves true only when the server confirmed the greeting was stored. */
+  onSendFirstGreeting: (guardianId: string) => Promise<boolean>;
 }) {
   const isBn = lang === "bn";
   const [prelinkDismissed, setPrelinkDismissed] = useState<boolean>(() => {
@@ -51,11 +52,10 @@ export function CaregiverFirstUseCard({
   if (!hasApprovedParent) {
     if (prelinkDismissed) return null;
 
+    // Phase 8: only count the step as done when the caregiver actually added
+    // location or contact details (display name is always present after signup).
     const hasProfileDetails = Boolean(
-      bundle?.profile.city ||
-        bundle?.profile.phone ||
-        bundle?.profile.timezone !== "Asia/Dhaka" ||
-        payload.profile.displayName.trim().length > 0
+      bundle && (bundle.profile.city || bundle.profile.phone || bundle.profile.avatarUrl)
     );
     const hasAvailabilityConfigured = Boolean(
       bundle?.availability.updatedAtUtc &&
@@ -250,8 +250,8 @@ export function CaregiverFirstUseCard({
             onClick={async () => {
               setSendingFirst(true);
               try {
-                await onSendFirstGreeting(firstParent.id);
-                setSentFirst(true);
+                const ok = await onSendFirstGreeting(firstParent.id);
+                if (ok) setSentFirst(true);
               } finally {
                 setSendingFirst(false);
               }

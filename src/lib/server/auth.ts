@@ -493,6 +493,10 @@ export async function loginLocal(
     if (!row) {
       throw new AuthError("Profile not found for this account.", 404, "PROFILE_NOT_FOUND");
     }
+    if (row.deleted_at) {
+      await supabase.auth.signOut().catch(() => undefined);
+      throw new AuthError("Invalid email or password.", 401, "INVALID_CREDENTIALS");
+    }
     return {
       profile: mapProfileRow(row),
       rawSessionToken: "",
@@ -505,7 +509,12 @@ export async function loginLocal(
     "SELECT * FROM profiles WHERE lower(email) = ?",
     [email]
   );
-  if (!row || !row.password_hash || !verifyPassword(password, row.password_hash)) {
+  if (
+    !row ||
+    row.deleted_at ||
+    !row.password_hash ||
+    !verifyPassword(password, row.password_hash)
+  ) {
     throw new AuthError(
       "Invalid email or password.",
       401,
@@ -800,6 +809,10 @@ export async function getSessionFromToken(
     [tokenHash]
   );
   if (!row) return null;
+  if (row.deleted_at) {
+    await dbExecute("DELETE FROM sessions WHERE token_hash = ?", [tokenHash]);
+    return null;
+  }
   if (Date.parse(row.expires_at) <= Date.now()) {
     await dbExecute("DELETE FROM sessions WHERE token_hash = ?", [tokenHash]);
     return null;
@@ -822,6 +835,8 @@ export async function getServerSession(): Promise<AuthProfile | null> {
         [user.id]
       );
       if (!profile) return null;
+      // Phase 8: deleted (tombstoned) accounts never get a session
+      if (profile.deleted_at) return null;
       return mapProfileRow(profile);
     } catch {
       return null;

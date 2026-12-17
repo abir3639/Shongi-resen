@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -50,15 +51,29 @@ import {
 import { FamilyMomentsCard } from "@/features/today/FamilyMomentsCard";
 import { useTodayHub } from "@/features/today/useTodayHub";
 import { CaregiverMedicinesSection } from "@/features/medicines/CaregiverMedicinesSection";
-import { CaregiverAlertsView } from "./CaregiverAlertsView";
-import { CaregiverFamilyView } from "./CaregiverFamilyView";
 import { CaregiverFirstUseCard } from "./CaregiverFirstUseCard";
-import { CaregiverHealthTab } from "./CaregiverHealthTab";
-import { CaregiverInsightsPanel } from "./CaregiverInsightsPanel";
-import { CaregiverProfileView } from "./CaregiverProfileView";
 import { CaregiverShell, type CaregiverTab } from "./CaregiverShell";
 import { CaregiverSosPanel } from "./CaregiverSosPanel";
-import { CaregiverActivityTab } from "./CaregiverTabsSecondary";
+
+// Phase 8: code-split non-overview caregiver views so Overview initial JS stays lean
+const CaregiverAlertsView = dynamic(() =>
+  import("./CaregiverAlertsView").then((m) => m.CaregiverAlertsView)
+);
+const CaregiverFamilyView = dynamic(() =>
+  import("./CaregiverFamilyView").then((m) => m.CaregiverFamilyView)
+);
+const CaregiverHealthTab = dynamic(() =>
+  import("./CaregiverHealthTab").then((m) => m.CaregiverHealthTab)
+);
+const CaregiverInsightsPanel = dynamic(() =>
+  import("./CaregiverInsightsPanel").then((m) => m.CaregiverInsightsPanel)
+);
+const CaregiverProfileView = dynamic(() =>
+  import("./CaregiverProfileView").then((m) => m.CaregiverProfileView)
+);
+const CaregiverActivityTab = dynamic(() =>
+  import("./CaregiverTabsSecondary").then((m) => m.CaregiverActivityTab)
+);
 
 type InspectedRecord =
   | {
@@ -77,6 +92,7 @@ export function CaregiverDashboard({
   initialActivityFilter = "all",
   onSelectTab,
   onSelectParentUrl,
+  onOpenParentTab,
   onToggleAllActivityUrl,
   onActivityFilterChange,
 }: {
@@ -86,6 +102,8 @@ export function CaregiverDashboard({
   initialActivityFilter?: string;
   onSelectTab: (tab: CaregiverTab) => void;
   onSelectParentUrl?: (parentId: string) => void;
+  /** Phase 8: navigate to a tab for one parent in a single history entry. */
+  onOpenParentTab?: (tab: CaregiverTab, parentId: string) => void;
   onToggleAllActivityUrl?: (show: boolean) => void;
   onActivityFilterChange?: (filter: string) => void;
 }) {
@@ -117,7 +135,6 @@ export function CaregiverDashboard({
   const [nudgeBusyKey, setNudgeBusyKey] = useState<string | null>(null);
   const [nudgeFeedback, setNudgeFeedback] = useState<string | null>(null);
   const [nudgeError, setNudgeError] = useState<string | null>(null);
-  const parentFetchAbortRef = useRef<AbortController | null>(null);
 
   // Sync parent selection from URL without calling synchronous setState in effect
   useEffect(() => {
@@ -143,7 +160,8 @@ export function CaregiverDashboard({
       active = false;
       clearTimeout(tId);
     };
-  }, [caregiverData?.serverTimestampUtc]);
+    // Phase 8: once per signed-in caregiver (was refetched on every overview refresh)
+  }, [sessionProfile?.id]);
 
   // Unconnected Caregiver actions
   const [creatingPool, setCreatingPool] = useState(false);
@@ -241,19 +259,19 @@ export function CaregiverDashboard({
     setSelectedParentId(parentId);
     setNudgeFeedback(null);
     setNudgeError(null);
+    // Phase 8: selection is URL-driven; the previous extra overview request's
+    // response was discarded, so it only added load.
     onSelectParentUrl?.(parentId);
-    // Cancel any previous parent-scoped fetch to avoid stale responses overriding state
-    parentFetchAbortRef.current?.abort();
-    const controller = new AbortController();
-    parentFetchAbortRef.current = controller;
-    try {
-      const url =
-        parentId === "all"
-          ? "/api/caregiver/overview"
-          : `/api/caregiver/overview?parent=${encodeURIComponent(parentId)}`;
-      await fetch(url, { signal: controller.signal });
-    } catch {
-      // aborted or handled gracefully by reactive state
+  }
+
+  /** Opens a tab for one parent with a single history entry (was two pushes). */
+  function openParentTab(tab: CaregiverTab, parentId: string) {
+    setSelectedParentId(parentId);
+    if (onOpenParentTab) {
+      onOpenParentTab(tab, parentId);
+    } else {
+      onSelectParentUrl?.(parentId);
+      onSelectTab(tab);
     }
   }
 
@@ -275,7 +293,11 @@ export function CaregiverDashboard({
         await refreshSessionAndData();
         onSelectTab("family");
         notify(isBn ? "ফ্যামিলি পুল তৈরি হয়েছে।" : "Family Pool created.");
+      } else {
+        notify(isBn ? "ফ্যামিলি পুল তৈরি করা যায়নি। আবার চেষ্টা করুন।" : "Could not create the Family Pool. Please try again.");
       }
+    } catch {
+      notify(isBn ? "ইন্টারনেট সংযোগ নেই। আবার চেষ্টা করুন।" : "No connection. Please try again.");
     } finally {
       setCreatingPool(false);
     }
@@ -295,7 +317,8 @@ export function CaregiverDashboard({
   async function handleSendNudge(
     guardianId: string,
     presetKey: "check_in" | "medicine_gentle" | "water_meal" | "call_soon"
-  ) {
+  ): Promise<boolean> {
+    if (nudgeBusyKey) return false;
     setNudgeBusyKey(`${guardianId}:${presetKey}`);
     setNudgeError(null);
     setNudgeFeedback(null);
@@ -314,7 +337,7 @@ export function CaregiverDashboard({
           data.error ||
             (isBn ? "রিমাইন্ডার পাঠানো যায়নি।" : "Could not send reminder.")
         );
-        return;
+        return false;
       }
       setNudgeFeedback(
         data.deferredForQuietHours
@@ -326,8 +349,10 @@ export function CaregiverDashboard({
             : "Gentle reminder sent."
       );
       await refreshSessionAndData();
+      return true;
     } catch {
       setNudgeError(isBn ? "নেটওয়ার্ক সমস্যা।" : "Network error sending nudge.");
+      return false;
     } finally {
       setNudgeBusyKey(null);
     }
@@ -536,9 +561,9 @@ export function CaregiverDashboard({
                   bundle={profileBundle}
                   lang={lang}
                   onSelectTab={onSelectTab}
-                  onSendFirstGreeting={async (guardianId) => {
-                    await handleSendNudge(guardianId, "check_in");
-                  }}
+                  onSendFirstGreeting={(guardianId) =>
+                    handleSendNudge(guardianId, "check_in")
+                  }
                 />
             {/* Unconnected Caregiver Screen */}
             {!caregiverData.pool && (
@@ -690,6 +715,7 @@ export function CaregiverDashboard({
                       </div>
                       <button
                         type="button"
+                        disabled={Boolean(nudgeBusyKey)}
                         onClick={() =>
                           void handleSendNudge(
                             prioritizedNextAction.guardianId,
@@ -819,7 +845,7 @@ export function CaregiverDashboard({
                               {syncedText}
                               {p.grant.shareMedicines && doseCount > 0
                                 ? isBn
-                                  ? ` · ওষুধ ${confirmedCount}/${doseCount}`
+                                  ? ` · ওষুধ ${toBanglaDigits(`${confirmedCount}/${doseCount}`)}`
                                   : ` · Medicines ${confirmedCount}/${doseCount}`
                                 : ""}
                             </p>
@@ -838,6 +864,7 @@ export function CaregiverDashboard({
                             ) : (
                               <button
                                 type="button"
+                                disabled={Boolean(nudgeBusyKey)}
                                 onClick={() =>
                                   void handleSendNudge(
                                     p.guardian.id,
@@ -848,17 +875,14 @@ export function CaregiverDashboard({
                               >
                                 <Phone className="h-3.5 w-3.5" />
                                 <span>
-                                  {isBn ? "ফোন নম্বর চান" : "Request phone #"}
+                                  {isBn ? "কল করতে বলুন" : "Ask to call"}
                                 </span>
                               </button>
                             )}
 
                             <button
                               type="button"
-                              onClick={() => {
-                                void handleSelectParent(p.guardian.id);
-                                onSelectTab("health");
-                              }}
+                              onClick={() => openParentTab("health", p.guardian.id)}
                               className="min-h-11 px-3.5 rounded-[12px] bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <Mic className="h-3.5 w-3.5 text-[#FF5900]" />
@@ -867,10 +891,11 @@ export function CaregiverDashboard({
 
                             <button
                               type="button"
+                              disabled={Boolean(nudgeBusyKey)}
                               onClick={() =>
                                 void handleSendNudge(p.guardian.id, "check_in")
                               }
-                              className="min-h-11 px-3.5 rounded-[12px] bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
+                              className="min-h-11 px-3.5 rounded-[12px] bg-white border border-[#EAEAEA] hover:border-[#FF5900] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                             >
                               <Send className="h-3.5 w-3.5 text-[#FF5900]" />
                               <span>{isBn ? "কোমল খোঁজ" : "Gentle reminder"}</span>
@@ -878,10 +903,7 @@ export function CaregiverDashboard({
 
                             <button
                               type="button"
-                              onClick={() => {
-                                void handleSelectParent(p.guardian.id);
-                                onSelectTab("health");
-                              }}
+                              onClick={() => openParentTab("health", p.guardian.id)}
                               className="min-h-11 px-3 rounded-[12px] text-xs font-bold text-[#C84400] hover:underline ml-auto cursor-pointer"
                             >
                               {isBn ? "দিনটি দেখুন →" : "View day →"}
@@ -1083,8 +1105,20 @@ export function CaregiverDashboard({
                                     </span>{" "}
                                     {isBn ? n.messageBn : n.messageEn}
                                     {n.responseKey && (
-                                      <span className="block font-bold text-[#116638] mt-0.5">
-                                        ↳ {n.responseNote || n.responseKey}
+                                      <span className="block font-bold text-[#C84400] mt-0.5">
+                                        ↳{" "}
+                                        {n.responseNote ||
+                                          (n.responseKey === "took_it"
+                                            ? isBn
+                                              ? "ওষুধ খেয়েছি"
+                                              : "Took medicine"
+                                            : n.responseKey === "call_later"
+                                              ? isBn
+                                                ? "পরে কথা বলব"
+                                                : "Let's talk soon"
+                                              : isBn
+                                                ? "আমি ভালো আছি"
+                                                : "I'm okay")}
                                       </span>
                                     )}
                                   </div>

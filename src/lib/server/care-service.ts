@@ -2490,16 +2490,46 @@ export async function getCaregiverOverviewPayload(
   const timeline: CaregiverTimelineEvent[] = [];
   const parents: CaregiverParentSummary[] = [];
 
-  for (const grant of approvedGrants) {
-    const gProfile = (await dbQueryOne<{
-      id: string;
-      display_name: string;
-      full_name: string;
-      relationship_label: string;
-      phone: string;
-      timezone: string;
-      avatar_color: string;
-    }>("SELECT * FROM profiles WHERE id = ?", [grant.guardianId]))!;
+  // Phase 8: batch parent profile lookup once and skip building unselected parents when ?parent= is passed
+  type GuardianProfileRow = {
+    id: string;
+    display_name: string;
+    full_name: string;
+    relationship_label: string;
+    phone: string;
+    timezone: string;
+    avatar_color: string;
+  };
+  const gProfileMap = new Map<string, GuardianProfileRow>();
+  if (approvedGrants.length > 0) {
+    const gIds = Array.from(new Set(approvedGrants.map((g) => g.guardianId)));
+    const ph = gIds.map(() => "?").join(",");
+    const gRows = await dbQueryAll<GuardianProfileRow>(
+      `SELECT id, display_name, full_name, relationship_label, phone, timezone, avatar_color FROM profiles WHERE id IN (${ph})`,
+      gIds
+    );
+    for (const r of gRows) gProfileMap.set(r.id, r);
+  }
+
+  const availableParents = approvedGrants
+    .map((g) => gProfileMap.get(g.guardianId))
+    .filter((r): r is GuardianProfileRow => Boolean(r))
+    .map((r) => ({
+      id: r.id,
+      displayName: r.display_name,
+      fullName: r.full_name,
+      relationshipLabel: r.relationship_label,
+      timezone: normalizeTimezone(r.timezone),
+      avatarColor: r.avatar_color,
+    }));
+
+  const grantsToBuild = selectedGuardianId
+    ? approvedGrants.filter((g) => g.guardianId === selectedGuardianId)
+    : approvedGrants;
+
+  for (const grant of grantsToBuild) {
+    const gProfile = gProfileMap.get(grant.guardianId);
+    if (!gProfile) continue;
 
     const gTz = normalizeTimezone(gProfile.timezone);
     const localDate = getLocalDateInTimezone(now, gTz);
@@ -2511,9 +2541,19 @@ export async function getCaregiverOverviewPayload(
       ? await ensureDoseOccurrencesForDate(gProfile.id, gTz, localDate)
       : null;
 
-    const corrections = grant.shareMedicines
-      ? (
-          await dbQueryAll<{
+    // Parallelize independent read queries per parent & derive today's rows from 7-day queries
+    const [
+      correctionsRaw,
+      nudgesRaw,
+      medSafety,
+      emergencyContactsRaw,
+      doses7d,
+      meals7d,
+      games7d,
+      checkIns7d,
+    ] = await Promise.all([
+      grant.shareMedicines
+        ? dbQueryAll<{
             id: string;
             occurrence_id: string;
             guardian_id: string;
@@ -2525,112 +2565,8 @@ export async function getCaregiverOverviewPayload(
             "SELECT * FROM dose_corrections WHERE guardian_id = ? ORDER BY corrected_at_utc DESC LIMIT 20",
             [gProfile.id]
           )
-        ).map((c) => ({
-          id: c.id,
-          occurrenceId: c.occurrence_id,
-          guardianId: c.guardian_id,
-          previousStatus: c.previous_status,
-          newStatus: c.new_status,
-          reason: c.reason,
-          correctedAtUtc: c.corrected_at_utc,
-        }))
-      : null;
-
-    const mealsToday = grant.shareMeals
-      ? (
-          await dbQueryAll<{
-            id: string;
-            guardian_id: string;
-            local_date: string;
-            meal_slot: MealSlot;
-            adequacy: MealAdequacy;
-            food_note: string;
-            photo_url: string | null;
-            logged_at_utc: string;
-            updated_at: string;
-          }>(
-            "SELECT * FROM meal_logs WHERE guardian_id = ? AND local_date = ? ORDER BY logged_at_utc DESC",
-            [gProfile.id, localDate]
-          )
-        ).map((m) => ({
-          id: m.id,
-          guardianId: m.guardian_id,
-          localDate: m.local_date,
-          mealSlot: m.meal_slot,
-          adequacy: m.adequacy,
-          foodNote: m.food_note,
-          photoUrl: m.photo_url,
-          loggedAtUtc: m.logged_at_utc,
-          updatedAtUtc: m.updated_at,
-        }))
-      : null;
-
-    const gamesToday = grant.shareGames
-      ? (
-          await dbQueryAll<{
-            id: string;
-            guardian_id: string;
-            game_kind: string;
-            game_title: string;
-            local_date: string;
-            status: GameSession["status"];
-            active_seconds: number;
-            started_at_utc: string;
-            last_activity_at_utc: string;
-            ended_at_utc: string | null;
-          }>(
-            "SELECT * FROM game_sessions WHERE guardian_id = ? AND local_date = ? ORDER BY last_activity_at_utc DESC LIMIT 10",
-            [gProfile.id, localDate]
-          )
-        ).map((g) => ({
-          id: g.id,
-          guardianId: g.guardian_id,
-          gameKind: g.game_kind,
-          gameTitle: g.game_title,
-          localDate: g.local_date,
-          status: g.status,
-          activeSeconds: Number(g.active_seconds),
-          startedAtUtc: g.started_at_utc,
-          lastActivityAtUtc: g.last_activity_at_utc,
-          endedAtUtc: g.ended_at_utc,
-          activelyPlaying: isGameActivelyPlaying({
-            status: g.status,
-            lastActivityAtUtc: g.last_activity_at_utc,
-          }),
-        }))
-      : null;
-
-    const checkInsToday = grant.shareCheckIns
-      ? (
-          await dbQueryAll<{
-            id: string;
-            guardian_id: string;
-            local_date: string;
-            kind: CheckInRecord["kind"];
-            mood: string | null;
-            symptom_code: string | null;
-            note: string;
-            is_urgent: number | boolean;
-            created_at_utc: string;
-          }>(
-            "SELECT * FROM check_ins WHERE guardian_id = ? AND local_date = ? ORDER BY created_at_utc DESC LIMIT 10",
-            [gProfile.id, localDate]
-          )
-        ).map((c) => ({
-          id: c.id,
-          guardianId: c.guardian_id,
-          localDate: c.local_date,
-          kind: c.kind,
-          mood: c.mood,
-          symptomCode: c.symptom_code,
-          note: c.note,
-          isUrgent: Boolean(c.is_urgent),
-          createdAtUtc: c.created_at_utc,
-        }))
-      : null;
-
-    const nudges = (
-      await dbQueryAll<{
+        : Promise.resolve([]),
+      dbQueryAll<{
         id: string;
         pool_id: string;
         guardian_id: string;
@@ -2651,8 +2587,160 @@ export async function getCaregiverOverviewPayload(
          WHERE n.guardian_id = ?
          ORDER BY n.created_at_utc DESC LIMIT 10`,
         [gProfile.id]
-      )
-    ).map((n) => ({
+      ),
+      grant.shareEmergency
+        ? dbQueryOne<{
+            blood_group: string;
+            allergies: unknown;
+            conditions: unknown;
+            home_address: string;
+          }>("SELECT * FROM medical_safety_profiles WHERE guardian_id = ?", [
+            gProfile.id,
+          ])
+        : Promise.resolve(null),
+      grant.shareEmergency
+        ? dbQueryAll<{
+            id: string;
+            name: string;
+            relationship: string;
+            phone: string;
+            is_primary: number | boolean;
+          }>(
+            "SELECT * FROM emergency_contacts WHERE guardian_id = ? ORDER BY is_primary DESC",
+            [gProfile.id]
+          )
+        : Promise.resolve([]),
+      grant.shareMedicines
+        ? dbQueryAll<{
+            local_date: string;
+            status: DoseStatus;
+            confirmed_at_utc: string | null;
+            label_snapshot: string;
+            dosage_snapshot: string;
+          }>(
+            "SELECT local_date, status, confirmed_at_utc, label_snapshot, dosage_snapshot FROM dose_occurrences WHERE guardian_id = ? AND local_date >= ?",
+            [gProfile.id, oldestDate]
+          )
+        : Promise.resolve([]),
+      grant.shareMeals
+        ? dbQueryAll<{
+            id: string;
+            guardian_id: string;
+            local_date: string;
+            meal_slot: MealSlot;
+            adequacy: MealAdequacy;
+            food_note: string;
+            photo_url: string | null;
+            logged_at_utc: string;
+            updated_at: string;
+          }>(
+            "SELECT * FROM meal_logs WHERE guardian_id = ? AND local_date >= ? ORDER BY logged_at_utc DESC",
+            [gProfile.id, oldestDate]
+          )
+        : Promise.resolve([]),
+      grant.shareGames
+        ? dbQueryAll<{
+            id: string;
+            guardian_id: string;
+            game_kind: string;
+            game_title: string;
+            local_date: string;
+            status: GameSession["status"];
+            active_seconds: number;
+            started_at_utc: string;
+            last_activity_at_utc: string;
+            ended_at_utc: string | null;
+          }>(
+            "SELECT * FROM game_sessions WHERE guardian_id = ? AND local_date >= ? ORDER BY last_activity_at_utc DESC",
+            [gProfile.id, oldestDate]
+          )
+        : Promise.resolve([]),
+      grant.shareCheckIns
+        ? dbQueryAll<{
+            id: string;
+            guardian_id: string;
+            local_date: string;
+            kind: CheckInRecord["kind"];
+            mood: string | null;
+            symptom_code: string | null;
+            note: string;
+            is_urgent: number | boolean;
+            created_at_utc: string;
+          }>(
+            "SELECT * FROM check_ins WHERE guardian_id = ? AND local_date >= ? ORDER BY created_at_utc DESC",
+            [gProfile.id, oldestDate]
+          )
+        : Promise.resolve([]),
+    ]);
+
+    const corrections = grant.shareMedicines
+      ? correctionsRaw.map((c) => ({
+          id: c.id,
+          occurrenceId: c.occurrence_id,
+          guardianId: c.guardian_id,
+          previousStatus: c.previous_status,
+          newStatus: c.new_status,
+          reason: c.reason,
+          correctedAtUtc: c.corrected_at_utc,
+        }))
+      : null;
+
+    const mealsToday = grant.shareMeals
+      ? meals7d
+          .filter((m) => m.local_date === localDate)
+          .map((m) => ({
+            id: m.id,
+            guardianId: m.guardian_id,
+            localDate: m.local_date,
+            mealSlot: m.meal_slot,
+            adequacy: m.adequacy,
+            foodNote: m.food_note,
+            photoUrl: m.photo_url,
+            loggedAtUtc: m.logged_at_utc,
+            updatedAtUtc: m.updated_at,
+          }))
+      : null;
+
+    const gamesToday = grant.shareGames
+      ? games7d
+          .filter((g) => g.local_date === localDate)
+          .slice(0, 10)
+          .map((g) => ({
+            id: g.id,
+            guardianId: g.guardian_id,
+            gameKind: g.game_kind,
+            gameTitle: g.game_title,
+            localDate: g.local_date,
+            status: g.status,
+            activeSeconds: Number(g.active_seconds),
+            startedAtUtc: g.started_at_utc,
+            lastActivityAtUtc: g.last_activity_at_utc,
+            endedAtUtc: g.ended_at_utc,
+            activelyPlaying: isGameActivelyPlaying({
+              status: g.status,
+              lastActivityAtUtc: g.last_activity_at_utc,
+            }),
+          }))
+      : null;
+
+    const checkInsToday = grant.shareCheckIns
+      ? checkIns7d
+          .filter((c) => c.local_date === localDate)
+          .slice(0, 10)
+          .map((c) => ({
+            id: c.id,
+            guardianId: c.guardian_id,
+            localDate: c.local_date,
+            kind: c.kind,
+            mood: c.mood,
+            symptomCode: c.symptom_code,
+            note: c.note,
+            isUrgent: Boolean(c.is_urgent),
+            createdAtUtc: c.created_at_utc,
+          }))
+      : null;
+
+    const nudges = nudgesRaw.map((n) => ({
       id: n.id,
       poolId: n.pool_id,
       guardianId: n.guardian_id,
@@ -2668,30 +2756,8 @@ export async function getCaregiverOverviewPayload(
       createdAtUtc: n.created_at_utc,
     }));
 
-    const medSafety = grant.shareEmergency
-      ? await dbQueryOne<{
-          blood_group: string;
-          allergies: unknown;
-          conditions: unknown;
-          home_address: string;
-        }>("SELECT * FROM medical_safety_profiles WHERE guardian_id = ?", [
-          gProfile.id,
-        ])
-      : null;
-
     const emergencyContacts = grant.shareEmergency
-      ? (
-          await dbQueryAll<{
-            id: string;
-            name: string;
-            relationship: string;
-            phone: string;
-            is_primary: number | boolean;
-          }>(
-            "SELECT * FROM emergency_contacts WHERE guardian_id = ? ORDER BY is_primary DESC",
-            [gProfile.id]
-          )
-        ).map((e) => ({
+      ? emergencyContactsRaw.map((e) => ({
           id: e.id,
           name: e.name,
           relationship: e.relationship,
@@ -2699,61 +2765,6 @@ export async function getCaregiverOverviewPayload(
           isPrimary: Boolean(e.is_primary),
         }))
       : null;
-
-    // 7-day honest summaries
-    const doses7d = grant.shareMedicines
-      ? await dbQueryAll<{
-          local_date: string;
-          status: DoseStatus;
-          confirmed_at_utc: string | null;
-          label_snapshot: string;
-          dosage_snapshot: string;
-        }>(
-          "SELECT local_date, status, confirmed_at_utc, label_snapshot, dosage_snapshot FROM dose_occurrences WHERE guardian_id = ? AND local_date >= ?",
-          [gProfile.id, oldestDate]
-        )
-      : [];
-    const meals7d = grant.shareMeals
-      ? await dbQueryAll<{
-          id: string;
-          local_date: string;
-          meal_slot: MealSlot;
-          adequacy: MealAdequacy;
-          food_note: string;
-          logged_at_utc: string;
-        }>(
-          "SELECT id, local_date, meal_slot, adequacy, food_note, logged_at_utc FROM meal_logs WHERE guardian_id = ? AND local_date >= ?",
-          [gProfile.id, oldestDate]
-        )
-      : [];
-    const games7d = grant.shareGames
-      ? await dbQueryAll<{
-          id: string;
-          local_date: string;
-          game_title: string;
-          active_seconds: number;
-          status: string;
-          last_activity_at_utc: string;
-        }>(
-          "SELECT id, local_date, game_title, active_seconds, status, last_activity_at_utc FROM game_sessions WHERE guardian_id = ? AND local_date >= ?",
-          [gProfile.id, oldestDate]
-        )
-      : [];
-    const checkIns7d = grant.shareCheckIns
-      ? await dbQueryAll<{
-          id: string;
-          local_date: string;
-          kind: string;
-          mood: string | null;
-          symptom_code: string | null;
-          note: string;
-          is_urgent: number | boolean;
-          created_at_utc: string;
-        }>(
-          "SELECT * FROM check_ins WHERE guardian_id = ? AND local_date >= ?",
-          [gProfile.id, oldestDate]
-        )
-      : [];
 
     const sevenDaySummary = last7Dates.map((d) => {
       const dayDoses = doses7d.filter((x) => x.local_date === d);
@@ -2978,17 +2989,8 @@ export async function getCaregiverOverviewPayload(
     memberships,
     pendingInvitations,
     pendingGrants,
-    availableParents: parents.map((p) => ({
-      id: p.guardian.id,
-      displayName: p.guardian.displayName,
-      fullName: p.guardian.fullName,
-      relationshipLabel: p.guardian.relationshipLabel,
-      timezone: p.guardian.timezone,
-      avatarColor: p.guardian.avatarColor,
-    })),
-    parents: selectedGuardianId
-      ? parents.filter((p) => p.guardian.id === selectedGuardianId)
-      : parents,
+    availableParents,
+    parents,
     activeSosIncidents,
     recentSosIncidents,
     timeline: timeline.slice(0, 80),

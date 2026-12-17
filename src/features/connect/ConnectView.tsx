@@ -18,6 +18,7 @@ import type { GuardianSharingGrant } from "@/lib/domain/types";
 import { safeTelHref } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { useShongi } from "@/lib/store";
+import { DoctorVisitShareRequests } from "./DoctorVisitShareRequests";
 
 export function ConnectView() {
   const {
@@ -66,13 +67,19 @@ export function ConnectView() {
             ? "অনুমতি সংরক্ষিত হয়েছে।"
             : "Sharing preferences saved."
       );
+    } else {
+      notify(
+        isBn
+          ? "সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।"
+          : "Could not save. Please try again."
+      );
     }
   }
 
   async function handleAddContact(e: React.FormEvent) {
     e.preventDefault();
     if (!cName.trim() || !cPhone.trim()) return;
-    await fetch("/api/guardian/emergency-contacts", {
+    const res = await fetch("/api/guardian/emergency-contacts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -81,7 +88,15 @@ export function ConnectView() {
         phone: cPhone.trim(),
         isPrimary: contacts.length === 0,
       }),
-    });
+    }).catch(() => null);
+    if (!res?.ok) {
+      notify(
+        isBn
+          ? "যোগাযোগ সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।"
+          : "Could not save this contact. Please try again."
+      );
+      return;
+    }
     setCName("");
     setCPhone("");
     setAddContactOpen(false);
@@ -118,6 +133,10 @@ export function ConnectView() {
             <span>{isBn ? "কোড দিয়ে যোগ দিন" : "Enter Invite Code"}</span>
           </Link>
         </div>
+
+        {sessionProfile?.role === "guardian" && (
+          <DoctorVisitShareRequests guardianId={sessionProfile.id} lang={lang} />
+        )}
 
         {/* Per-Caregiver Explicit Approval & Consent Management */}
         <section className="shongi-card rounded-[20px] p-5 space-y-4">

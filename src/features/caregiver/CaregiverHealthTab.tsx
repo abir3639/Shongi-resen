@@ -146,16 +146,30 @@ export function CaregiverHealthTab({
   const [docError, setDocError] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] =
     useState<HealthVaultDocumentRecord | null>(null);
+  // Phase 8: vault lists are metadata-only; the file is loaded when opened
+  const [previewFile, setPreviewFile] = useState<string | null>(null);
+  const [previewFileError, setPreviewFileError] = useState<string | null>(null);
 
   // Prepare for Doctor Visit modal
   const [prepOpen, setPrepOpen] = useState(false);
-  const todayStr = activeSummary?.guardian.localDate || "2026-12-16";
-  const [prepFrom, setPrepFrom] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 14);
+  // Phase 8: use the parent's local date (never a hardcoded or UTC date)
+  const todayStr =
+    activeSummary?.guardian.localDate ||
+    new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka" }).format(new Date());
+  const shiftDate = (ymd: string, days: number) => {
+    const d = new Date(`${ymd}T12:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
     return d.toISOString().slice(0, 10);
-  });
+  };
+  const [prepFrom, setPrepFrom] = useState(() => shiftDate(todayStr, -14));
   const [prepTo, setPrepTo] = useState(todayStr);
+  const [prepDatesFor, setPrepDatesFor] = useState(todayStr);
+  if (prepDatesFor !== todayStr) {
+    // Parent switched (or the parent's day rolled over): reset the default window
+    setPrepDatesFor(todayStr);
+    setPrepFrom(shiftDate(todayStr, -14));
+    setPrepTo(todayStr);
+  }
   const [prepSections, setPrepSections] = useState<string[]>([
     "medicines",
     "confirmations",
@@ -169,7 +183,7 @@ export function CaregiverHealthTab({
   const [prepPreview, setPrepPreview] =
     useState<DoctorVisitReportPayload | null>(null);
   const [prepBusy, setPrepBusy] = useState(false);
-  const [shareRecipient, setShareRecipient] = useState("Dr. Rahman");
+  const [shareRecipient, setShareRecipient] = useState("");
   const [lastShareLink, setLastShareLink] = useState<string | null>(null);
 
   const loadHealthDetails = useCallback(async (guardianId: string) => {
@@ -232,6 +246,39 @@ export function CaregiverHealthTab({
   const p = activeSummary.guardian;
   const tzDiff = formatTimezoneDiffLabel(p.timezone, caregiverTz, lang);
 
+  // Phase 8: every action reports failure instead of silently doing nothing
+  async function failureNotice(res: Response | null, fallbackEn: string, fallbackBn: string) {
+    let serverMsg = "";
+    if (res) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      serverMsg = data.error ?? "";
+    }
+    notify(
+      isBn
+        ? `${fallbackBn}${res ? "" : " (ইন্টারনেট সংযোগ নেই)"}`
+        : `${fallbackEn}${serverMsg ? ` ${serverMsg}` : res ? "" : " (no connection)"}`
+    );
+  }
+
+  async function openVaultPreview(doc: HealthVaultDocumentRecord) {
+    setPreviewDoc(doc);
+    setPreviewFile(null);
+    setPreviewFileError(null);
+    if (!doc.hasFile) return;
+    try {
+      const res = await fetch(`/api/caregiver/vault?id=${encodeURIComponent(doc.id)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const data = (await res.json()) as { file?: { fileDataUrl: string } };
+      setPreviewFile(data.file?.fileDataUrl || null);
+    } catch {
+      setPreviewFileError(
+        isBn ? "ফাইলটি খোলা যায়নি। আবার চেষ্টা করুন।" : "Could not open this file. Please try again."
+      );
+    }
+  }
+
   async function handleCreateAppointment(e: React.FormEvent) {
     e.preventDefault();
     if (!apptTitle.trim() || !apptDateTime) return;
@@ -269,7 +316,11 @@ export function CaregiverHealthTab({
             ? "অ্যাপয়েন্টমেন্ট সংরক্ষিত ও পারিবারিক কাজের সাথে সিঙ্ক হয়েছে।"
             : "Appointment saved and synchronized with Family tasks."
         );
+      } else {
+        await failureNotice(res, "Could not save the appointment.", "অ্যাপয়েন্টমেন্ট সংরক্ষণ করা যায়নি।");
       }
+    } catch {
+      await failureNotice(null, "Could not save the appointment.", "অ্যাপয়েন্টমেন্ট সংরক্ষণ করা যায়নি।");
     } finally {
       setSavingAppt(false);
     }
@@ -283,23 +334,25 @@ export function CaregiverHealthTab({
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ appointmentId, status }),
-    });
-    if (res.ok) {
+    }).catch(() => null);
+    if (res?.ok) {
       await loadHealthDetails(p.id);
       notify(
         isBn
           ? "অ্যাপয়েন্টমেন্ট ও সংযুক্ত কাজ আপডেট হয়েছে।"
           : "Appointment and linked task updated."
       );
+    } else {
+      await failureNotice(res, "Could not update the appointment.", "অ্যাপয়েন্টমেন্ট আপডেট করা যায়নি।");
     }
   }
 
   function handleVaultFilePick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 3_500_000) {
+    if (file.size > 3_000_000) {
       setDocError(
-        isBn ? "ফাইলের আকার ৩.৫ মেগাবাইটের কম হতে হবে।" : "File must be under 3.5 MB."
+        isBn ? "ফাইলের আকার ৩ মেগাবাইটের কম হতে হবে।" : "File must be under 3 MB."
       );
       return;
     }
@@ -352,12 +405,18 @@ export function CaregiverHealthTab({
   }
 
   async function handleDeleteVaultDoc(id: string) {
+    const ok = window.confirm(
+      isBn ? "এই নথিটি স্থায়ীভাবে মুছে ফেলতে চান?" : "Permanently delete this document?"
+    );
+    if (!ok) return;
     const res = await fetch(`/api/caregiver/vault?id=${encodeURIComponent(id)}`, {
       method: "DELETE",
-    });
-    if (res.ok) {
+    }).catch(() => null);
+    if (res?.ok) {
       await loadHealthDetails(p.id);
       notify(isBn ? "নথি মুছে ফেলা হয়েছে।" : "Document deleted.");
+    } else {
+      await failureNotice(res, "Could not delete the document.", "নথি মোছা যায়নি।");
     }
   }
 
@@ -383,7 +442,11 @@ export function CaregiverHealthTab({
       if (res.ok) {
         const data = (await res.json()) as { report: DoctorVisitReportPayload };
         setPrepPreview(data.report);
+      } else {
+        await failureNotice(res, "Could not prepare the summary.", "সারসংক্ষেপ তৈরি করা যায়নি।");
       }
+    } catch {
+      await failureNotice(null, "Could not prepare the summary.", "সারসংক্ষেপ তৈরি করা যায়নি।");
     } finally {
       setPrepBusy(false);
     }
@@ -458,8 +521,9 @@ export function CaregiverHealthTab({
           rawToken: string;
           share: DoctorVisitShareRecord;
         };
+        // Phase 8: absolute link a clinician can open (serves the PDF after parent approval)
         setLastShareLink(
-          `/api/caregiver/doctor-visit/share/${encodeURIComponent(data.rawToken)}`
+          `${window.location.origin}/api/caregiver/doctor-visit/share/${encodeURIComponent(data.rawToken)}`
         );
         await loadHealthDetails(p.id);
         notify(
@@ -467,7 +531,11 @@ export function CaregiverHealthTab({
             ? "মেয়াদযুক্ত শেয়ার লিংক তৈরি হয়েছে — অভিভাবকের অনুমোদনের পর দেখা যাবে।"
             : "Expiring share created — requires parent authorization before external viewing."
         );
+      } else {
+        await failureNotice(res, "Could not create the share link.", "শেয়ার লিংক তৈরি করা যায়নি।");
       }
+    } catch {
+      await failureNotice(null, "Could not create the share link.", "শেয়ার লিংক তৈরি করা যায়নি।");
     } finally {
       setPrepBusy(false);
     }
@@ -478,10 +546,12 @@ export function CaregiverHealthTab({
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ shareId, action: "revoke" }),
-    });
-    if (res.ok) {
+    }).catch(() => null);
+    if (res?.ok) {
       await loadHealthDetails(p.id);
       notify(isBn ? "শেয়ার লিংক বাতিল করা হয়েছে।" : "Share link revoked.");
+    } else {
+      await failureNotice(res, "Could not revoke the link.", "লিংক বাতিল করা যায়নি।");
     }
   }
 
@@ -928,7 +998,7 @@ export function CaregiverHealthTab({
                   >
                     <button
                       type="button"
-                      onClick={() => setPreviewDoc(doc)}
+                      onClick={() => void openVaultPreview(doc)}
                       className="text-left min-w-0 flex-1 space-y-0.5 cursor-pointer"
                     >
                       <p className="font-bold text-sm text-[#191919] truncate flex items-center gap-1.5">
@@ -1316,18 +1386,28 @@ export function CaregiverHealthTab({
               {previewDoc.providerName ? ` · ${previewDoc.providerName}` : ""}
             </p>
             {previewDoc.notes && <p className="text-[#191919]">{previewDoc.notes}</p>}
-            {previewDoc.fileDataUrl &&
+            {previewDoc.hasFile && !previewFile && !previewFileError && (
+              <p className="text-[#626262]" role="status">
+                {isBn ? "ফাইল লোড হচ্ছে…" : "Loading file…"}
+              </p>
+            )}
+            {previewFileError && (
+              <p className="text-[#9B1C1C] font-bold" role="alert">
+                {previewFileError}
+              </p>
+            )}
+            {previewFile &&
               previewDoc.mimeType.startsWith("image/") && (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
-                  src={previewDoc.fileDataUrl}
+                  src={previewFile}
                   alt={previewDoc.title}
                   className="max-h-72 w-full object-contain rounded-[14px] border border-[#EAEAEA]"
                 />
               )}
-            {previewDoc.fileDataUrl && (
+            {previewFile && (
               <a
-                href={previewDoc.fileDataUrl}
+                href={previewFile}
                 download={previewDoc.title}
                 className="min-h-11 px-4 rounded-[12px] bg-[#F4F4F4] text-xs font-bold text-[#191919] inline-flex items-center gap-1.5"
               >

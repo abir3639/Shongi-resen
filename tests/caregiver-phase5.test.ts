@@ -1,7 +1,5 @@
-import fs from "node:fs";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createAccountLocal } from "@/lib/server/auth";
+import { TEST_BACKENDS, createBackendHarness } from "./helpers/test-backend";
 import {
   createPoolInvitation,
   listGrantsForUser,
@@ -17,8 +15,6 @@ import {
   updateContributionReimbursement,
   updateFamilyCelebration,
 } from "@/lib/server/caregiver-expenses-service";
-import { setTestPgExecutor } from "@/lib/server/db";
-import { resetDbConnectionForTests } from "@/lib/server/sqlite-db";
 import {
   createFamilyMemory,
   getTodayHubPayload,
@@ -27,32 +23,15 @@ import {
 const TINY_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-describe("Phase 5 — Thinking of You, Private Stories, Cancelled Greetings & Exact Minor-Unit Family Expense Ledger", () => {
-  const DB_PATH = path.join(
-    process.cwd(),
-    ".shongi-local",
-    `vitest-cg-p5-${process.pid}.sqlite`
-  );
+describe.each(TEST_BACKENDS)("Phase 5 — Thinking of You, Private Stories, Cancelled Greetings & Exact Minor-Unit Family Expense Ledger [%s]", (backend) => {
+  const harness = createBackendHarness(backend, "cg-p5");
 
-  beforeAll(() => {
-    setTestPgExecutor(null);
-    process.env.SHONGI_LOCAL_DB_PATH = DB_PATH;
-    resetDbConnectionForTests();
-  });
+  beforeAll(() => harness.start());
 
-  afterAll(() => {
-    resetDbConnectionForTests();
-    for (const suffix of ["", "-wal", "-shm"]) {
-      try {
-        fs.unlinkSync(`${DB_PATH}${suffix}`);
-      } catch {
-        // ignore
-      }
-    }
-  });
+  afterAll(() => harness.stop());
 
   it("keeps private stories private, prevents sending cancelled greetings, deduplicates Thinking of You retries, isolates financial permission, and avoids double-counting reimbursements or linked purchases", async () => {
-    const { profile: ma } = await createAccountLocal({
+    const { profile: ma } = await harness.createAccount({
       email: "p5-ma@example.com",
       password: "Password123!",
       role: "guardian",
@@ -60,7 +39,7 @@ describe("Phase 5 — Thinking of You, Private Stories, Cancelled Greetings & Ex
       displayName: "Ma",
       timezone: "Asia/Dhaka",
     });
-    const { profile: mim } = await createAccountLocal({
+    const { profile: mim } = await harness.createAccount({
       email: "p5-mim@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -68,7 +47,7 @@ describe("Phase 5 — Thinking of You, Private Stories, Cancelled Greetings & Ex
       displayName: "Mim",
       timezone: "Europe/London",
     });
-    const { profile: medOnlySibling } = await createAccountLocal({
+    const { profile: medOnlySibling } = await harness.createAccount({
       email: "p5-medonly@example.com",
       password: "Password123!",
       role: "caregiver",

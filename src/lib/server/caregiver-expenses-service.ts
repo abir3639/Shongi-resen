@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { AuthProfile } from "@/lib/domain/types";
-import { normalizeTimezone } from "@/lib/timezone";
+import { getLocalDateInTimezone, normalizeTimezone } from "@/lib/timezone";
 import { AuthError, checkRateLimit } from "./auth";
 import { dbExecute, dbQueryAll, dbQueryOne, dbTransaction } from "./db";
 import { createAndDispatchNotification } from "./push";
@@ -87,6 +87,84 @@ export const THINKING_OF_YOU_REPLIES = [
   { key: "kotha_bolte_chai", bn: "কথা বলতে চাই", en: "I’d love to talk" },
   { key: "doa_roilo", bn: "দোয়া রইলো", en: "Sending blessings" },
 ] as const;
+
+// Phase 8: uploaded media must be a real data URL of an expected type (not
+// arbitrary text/HTML/javascript: URLs rendered back into <img>/<audio>).
+const AUDIO_DATA_URL_RE = /^data:audio\/(webm|ogg|mp4|mpeg|wav|x-wav|aac)(;codecs=[a-z0-9.]+)?;base64,/i;
+const RECEIPT_DATA_URL_RE = /^data:(image\/(jpeg|jpg|png|webp)|application\/pdf);base64,/i;
+
+function assertSafeDataUrl(
+  value: string | undefined,
+  pattern: RegExp,
+  label: string
+): string {
+  const clean = (value ?? "").trim();
+  if (!clean) return "";
+  if (!pattern.test(clean)) {
+    throw new AuthError(`${label} must be an audio/image file recorded or uploaded in Shongi.`, 400, "INVALID_MEDIA");
+  }
+  if (clean.length > 2_000_000) {
+    throw new AuthError(`${label} is too large (max about 1.5 MB).`, 413, "MEDIA_TOO_LARGE");
+  }
+  return clean;
+}
+
+/**
+ * Phase 8: scheduled greetings are delivered when their local date arrives in
+ * the parent's timezone. Called by the scheduled job (/api/cron/check-overdue).
+ * Only greetings whose creator still has an approved, active link are sent;
+ * each row is claimed with a compare-and-set so it is delivered once.
+ */
+export async function dispatchDueCelebrations(now = new Date()): Promise<{ sent: number }> {
+  const rows = await dbQueryAll<{
+    id: string;
+    guardian_id: string;
+    created_by: string;
+    title: string;
+    message_text: string;
+    local_date: string;
+    timezone: string;
+  }>(
+    "SELECT id, guardian_id, created_by, title, message_text, local_date, timezone FROM family_celebrations WHERE status = 'scheduled'"
+  );
+  let sent = 0;
+  for (const row of rows) {
+    const today = getLocalDateInTimezone(now, normalizeTimezone(row.timezone || "Asia/Dhaka"));
+    if (row.local_date > today) continue;
+    const grant = await dbQueryOne<{ parent_facing_nickname: string | null; display_name: string }>(
+      `SELECT g.parent_facing_nickname, p.display_name
+       FROM guardian_sharing_grants g
+       JOIN profiles p ON p.id = g.caregiver_id
+       JOIN pool_memberships gm ON gm.pool_id = g.pool_id AND gm.user_id = g.guardian_id AND gm.status = 'active'
+       JOIN pool_memberships cm ON cm.pool_id = g.pool_id AND cm.user_id = g.caregiver_id AND cm.status = 'active'
+       WHERE g.guardian_id = ? AND g.caregiver_id = ? AND g.status = 'approved'
+       LIMIT 1`,
+      [row.guardian_id, row.created_by]
+    );
+    if (!grant) continue;
+    const nowIso = now.toISOString();
+    const claimed = await dbExecute(
+      "UPDATE family_celebrations SET status = 'sent', sent_at_utc = ?, updated_at_utc = ? WHERE id = ? AND status = 'scheduled'",
+      [nowIso, nowIso, row.id]
+    );
+    if (claimed.rowCount === 0) continue;
+    const from = (grant.parent_facing_nickname ?? "").trim() || grant.display_name;
+    await createAndDispatchNotification({
+      recipientId: row.guardian_id,
+      guardianId: row.guardian_id,
+      category: "moments",
+      priority: "routine",
+      titleEn: `${from}: ${row.title}`,
+      titleBn: `${from}: ${row.title}`,
+      bodyEn: row.message_text || "Warm wishes from your family.",
+      bodyBn: row.message_text || "পরিবারের পক্ষ থেকে শুভেচ্ছা।",
+      deepLink: "/parent",
+      dedupeKey: `celebration:${row.id}`,
+    });
+    sent += 1;
+  }
+  return { sent };
+}
 
 async function requireApprovedPoolAccess(
   user: AuthProfile,
@@ -315,6 +393,10 @@ export async function createFamilyCelebration(
   const access = await requireApprovedPoolAccess(user, input.guardianId);
   const cleanTitle = input.title.trim();
   if (!cleanTitle) throw new AuthError("Celebration title is required.", 400);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.localDate)) {
+    throw new AuthError("Celebration date must be YYYY-MM-DD.", 400);
+  }
+  const audio = assertSafeDataUrl(input.audioDataUrl, AUDIO_DATA_URL_RE, "Voice greeting");
 
   const id = crypto.randomUUID();
   const nowIso = new Date().toISOString();
@@ -333,7 +415,7 @@ export async function createFamilyCelebration(
       input.localDate,
       normalizeTimezone(input.timezone || access.guardianTimezone),
       (input.messageText ?? "").trim().slice(0, 500),
-      (input.audioDataUrl ?? "").trim().slice(0, 2_000_000),
+      audio,
       nowIso,
       nowIso,
     ]
@@ -366,12 +448,16 @@ export async function updateFamilyCelebration(
   const access = await requireApprovedPoolAccess(user, row.guardian_id);
 
   const nowIso = new Date().toISOString();
+  // Phase 8: only the person who scheduled a greeting can change, send or cancel it
+  if (row.created_by !== user.id) {
+    throw new AuthError("Only the family member who scheduled this greeting can change it.", 403);
+  }
   if (patch.action === "cancel") {
     if (row.status === "sent") {
       throw new AuthError("This greeting was already delivered.", 409);
     }
     await dbExecute(
-      "UPDATE family_celebrations SET status = 'cancelled', cancelled_at_utc = ?, updated_at_utc = ? WHERE id = ?",
+      "UPDATE family_celebrations SET status = 'cancelled', cancelled_at_utc = ?, updated_at_utc = ? WHERE id = ? AND status = 'scheduled'",
       [nowIso, nowIso, celebrationId]
     );
   } else if (patch.action === "dispatch_now") {
@@ -386,10 +472,14 @@ export async function updateFamilyCelebration(
     if (row.status === "sent") {
       throw new AuthError("Greeting has already been sent.", 409);
     }
-    await dbExecute(
-      "UPDATE family_celebrations SET status = 'sent', sent_at_utc = ?, updated_at_utc = ? WHERE id = ?",
+    // Atomic compare-and-set so a concurrent cancel can never race into 'sent'
+    const upd = await dbExecute(
+      "UPDATE family_celebrations SET status = 'sent', sent_at_utc = ?, updated_at_utc = ? WHERE id = ? AND status = 'scheduled'",
       [nowIso, nowIso, celebrationId]
     );
+    if (upd.rowCount === 0) {
+      throw new AuthError("This greeting was cancelled or already sent.", 409, "GREETING_CANCELLED");
+    }
     await createAndDispatchNotification({
       recipientId: row.guardian_id,
       guardianId: row.guardian_id,
@@ -612,6 +702,7 @@ export async function createFamilyExpense(
   }
   const cleanTitle = input.title.trim();
   if (!cleanTitle) throw new AuthError("Expense title is required.", 400);
+  const receipt = assertSafeDataUrl(input.receiptDataUrl, RECEIPT_DATA_URL_RE, "Receipt");
 
   const linkedRef = input.linkedPurchaseRef?.trim() || null;
   const currency = (input.currency || "BDT").trim().toUpperCase().slice(0, 6);
@@ -653,7 +744,7 @@ export async function createFamilyExpense(
         input.exchangeRateDate ?? null,
         user.id,
         (input.payerName ?? user.displayName).trim().slice(0, 80),
-        (input.receiptDataUrl ?? "").trim().slice(0, 2_000_000),
+        receipt,
         linkedRef,
         (input.notes ?? "").trim().slice(0, 400),
         nowIso,
@@ -710,7 +801,9 @@ export async function updateContributionReimbursement(
 
 export function buildExpensesCsv(expenses: FamilyExpenseRecord[]): string {
   const escapeCsv = (val: string) => {
-    const clean = val.replace(/"/g, '""');
+    // Phase 8: neutralize spreadsheet formula injection (=, +, -, @, tab, CR)
+    const safe = /^[=+\-@\t\r]/.test(val) ? `'${val}` : val;
+    const clean = safe.replace(/"/g, '""');
     return /[",\n]/.test(clean) ? `"${clean}"` : clean;
   };
   const header = [

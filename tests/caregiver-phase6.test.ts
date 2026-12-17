@@ -1,6 +1,5 @@
-import fs from "node:fs";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TEST_BACKENDS, createBackendHarness } from "./helpers/test-backend";
 import {
   buildSafeWhatsAppShareUrl,
   formatOptInBengaliCalendarLabel,
@@ -11,7 +10,6 @@ import {
   readAccountOfflineQueue,
   replayCaregiverOfflineQueue,
 } from "@/lib/caregiver-offline-queue";
-import { createAccountLocal } from "@/lib/server/auth";
 import {
   createMedicationSchedule,
   createPoolInvitation,
@@ -24,8 +22,6 @@ import {
 } from "@/lib/server/care-service";
 import { createCareTask } from "@/lib/server/caregiver-family-service";
 import { answerCaregiverInsightsQuery } from "@/lib/server/caregiver-insights-service";
-import { setTestPgExecutor } from "@/lib/server/db";
-import { resetDbConnectionForTests } from "@/lib/server/sqlite-db";
 import { getLocalDateInTimezone } from "@/lib/timezone";
 
 function makeMemoryStorage() {
@@ -49,32 +45,15 @@ function makeMemoryStorage() {
   };
 }
 
-describe("Phase 6 — Deterministic Briefing, Permission-Invalidated Insights, Banglish, Offline Queue & Bengali Calendar", () => {
-  const DB_PATH = path.join(
-    process.cwd(),
-    ".shongi-local",
-    `vitest-cg-p6-${process.pid}.sqlite`
-  );
+describe.each(TEST_BACKENDS)("Phase 6 — Deterministic Briefing, Permission-Invalidated Insights, Banglish, Offline Queue & Bengali Calendar [%s]", (backend) => {
+  const harness = createBackendHarness(backend, "cg-p6");
 
-  beforeAll(() => {
-    setTestPgExecutor(null);
-    process.env.SHONGI_LOCAL_DB_PATH = DB_PATH;
-    resetDbConnectionForTests();
-  });
+  beforeAll(() => harness.start());
 
-  afterAll(() => {
-    resetDbConnectionForTests();
-    for (const suffix of ["", "-wal", "-shm"]) {
-      try {
-        fs.unlinkSync(`${DB_PATH}${suffix}`);
-      } catch {
-        // ignore
-      }
-    }
-  });
+  afterAll(() => harness.stop());
 
   it("matches exact counts, handles disabled AI, invalidates cache on mid-session permission revocation, understands Banglish & asks clarification when ambiguous", async () => {
-    const { profile: ma } = await createAccountLocal({
+    const { profile: ma } = await harness.createAccount({
       email: "p6-ma@example.com",
       password: "Password123!",
       role: "guardian",
@@ -83,7 +62,7 @@ describe("Phase 6 — Deterministic Briefing, Permission-Invalidated Insights, B
       relationshipLabel: "Mother",
       timezone: "Asia/Dhaka",
     });
-    const { profile: baba } = await createAccountLocal({
+    const { profile: baba } = await harness.createAccount({
       email: "p6-baba@example.com",
       password: "Password123!",
       role: "guardian",
@@ -92,7 +71,7 @@ describe("Phase 6 — Deterministic Briefing, Permission-Invalidated Insights, B
       relationshipLabel: "Father",
       timezone: "Asia/Dhaka",
     });
-    const { profile: mim } = await createAccountLocal({
+    const { profile: mim } = await harness.createAccount({
       email: "p6-mim@example.com",
       password: "Password123!",
       role: "caregiver",

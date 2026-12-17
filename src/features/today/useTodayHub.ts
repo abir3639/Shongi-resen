@@ -10,6 +10,7 @@ import type {
   TodayHubPayload,
   UserTodayPreferences,
 } from "@/lib/domain/types";
+import { subscribeRealtimeClient } from "@/lib/realtime-client";
 import { useShongi } from "@/lib/store";
 
 export interface WeatherState {
@@ -48,7 +49,8 @@ export function useInViewActive() {
 }
 
 export function useTodayHub() {
-  const { sessionProfile, lastSyncedAt, notify } = useShongi();
+  const { sessionProfile, notify } = useShongi();
+  const sessionUserId = sessionProfile?.id ?? null;
   const [hub, setHub] = useState<TodayHubPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +65,7 @@ export function useTodayHub() {
   const isBn = sessionProfile?.language === "bn";
 
   const refreshHub = useCallback(async () => {
-    if (!sessionProfile) return;
+    if (!sessionUserId) return;
     try {
       const res = await fetch("/api/today/hub", { cache: "no-store" });
       if (!res.ok) {
@@ -81,10 +83,10 @@ export function useTodayHub() {
     } finally {
       setLoading(false);
     }
-  }, [isBn, sessionProfile]);
+  }, [isBn, sessionUserId]);
 
   useEffect(() => {
-    if (!sessionProfile) return;
+    if (!sessionUserId) return;
     let active = true;
     const timer = setTimeout(() => {
       if (active) void refreshHub();
@@ -93,38 +95,31 @@ export function useTodayHub() {
       active = false;
       clearTimeout(timer);
     };
-  }, [refreshHub, sessionProfile, lastSyncedAt]);
+  }, [refreshHub, sessionUserId]);
 
-  // Listen for live SSE refreshes on new moments/memories/garden updates
+  // Listen for live updates on the shared single-tab SSE connection
   useEffect(() => {
-    if (!sessionProfile || typeof EventSource === "undefined") return;
-    let es: EventSource | null = null;
-    try {
-      es = new EventSource("/api/realtime/stream");
-      es.addEventListener("shongi", (ev: MessageEvent) => {
-        try {
-          const parsed = JSON.parse(String(ev.data)) as { type?: string };
-          if (
-            parsed.type === "moment_created" ||
-            parsed.type === "moment_updated" ||
-            parsed.type === "garden_updated" ||
-            parsed.type === "memory_created" ||
-            parsed.type === "mood_shared" ||
-            parsed.type === "pool_membership_changed"
-          ) {
-            void refreshHub();
-          }
-        } catch {
-          // ignore malformed SSE data
+    if (!sessionUserId) return;
+    return subscribeRealtimeClient(sessionUserId, {
+      onStatusChange(connected, reconnected) {
+        if (connected && reconnected) void refreshHub();
+      },
+      onEvent(parsed) {
+        if (
+          parsed.type === "moment_created" ||
+          parsed.type === "moment_updated" ||
+          parsed.type === "garden_updated" ||
+          parsed.type === "memory_created" ||
+          parsed.type === "mood_shared" ||
+          parsed.type === "pool_membership_changed" ||
+          parsed.type === "grant_revoked" ||
+          parsed.type === "grant_updated"
+        ) {
+          void refreshHub();
         }
-      });
-    } catch {
-      // SSE optional
-    }
-    return () => {
-      es?.close();
-    };
-  }, [refreshHub, sessionProfile]);
+      },
+    });
+  }, [refreshHub, sessionUserId]);
 
   // Fetch optional real weather based on saved city / coordinates (never invents temperature)
   const loadWeather = useCallback(

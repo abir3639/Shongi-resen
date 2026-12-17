@@ -1,44 +1,23 @@
-import fs from "node:fs";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TEST_BACKENDS, createBackendHarness } from "./helpers/test-backend";
 import {
   isBillingPreviewEnabled,
   PROPOSED_SHONGI_PLANS,
   resolvePlanEntitlements,
 } from "@/lib/caregiver-plans";
-import { createAccountLocal } from "@/lib/server/auth";
 import { updateCaregiverProfileExtended } from "@/lib/server/caregiver-profile-service";
 import {
   listOwnConsentedAnalytics,
   recordConsentedAnalyticsEvent,
   sanitizeAnalyticsMetadata,
 } from "@/lib/server/consented-analytics";
-import { setTestPgExecutor } from "@/lib/server/db";
-import { resetDbConnectionForTests } from "@/lib/server/sqlite-db";
 
-describe("Phase 7 — Disabled-by-Default Plans & Privacy-Safe Consented Analytics", () => {
-  const DB_PATH = path.join(
-    process.cwd(),
-    ".shongi-local",
-    `vitest-cg-p7-${process.pid}.sqlite`
-  );
+describe.each(TEST_BACKENDS)("Phase 7 — Disabled-by-Default Plans & Privacy-Safe Consented Analytics [%s]", (backend) => {
+  const harness = createBackendHarness(backend, "cg-p7");
 
-  beforeAll(() => {
-    setTestPgExecutor(null);
-    process.env.SHONGI_LOCAL_DB_PATH = DB_PATH;
-    resetDbConnectionForTests();
-  });
+  beforeAll(() => harness.start());
 
-  afterAll(() => {
-    resetDbConnectionForTests();
-    for (const suffix of ["", "-wal", "-shm"]) {
-      try {
-        fs.unlinkSync(`${DB_PATH}${suffix}`);
-      } catch {
-        // ignore
-      }
-    }
-  });
+  afterAll(() => harness.stop());
 
   it("keeps billing preview disabled by default, preserves free core entitlements, hides checkout, and enforces zero-PII consented analytics", async () => {
     // 1. Feature flag disabled by default
@@ -76,7 +55,7 @@ describe("Phase 7 — Disabled-by-Default Plans & Privacy-Safe Consented Analyti
     });
 
     // 4. Analytics respects explicit opt-in consent
-    const { profile: cg } = await createAccountLocal({
+    const { profile: cg } = await harness.createAccount({
       email: "p7-cg@example.com",
       password: "Password123!",
       role: "caregiver",

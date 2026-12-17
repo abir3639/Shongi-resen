@@ -12,10 +12,12 @@ import type {
   PrescriptionComparisonResult,
   PrescriptionRecord,
 } from "@/lib/domain/medicine-types";
+import { subscribeRealtimeClient } from "@/lib/realtime-client";
 import { useShongi } from "@/lib/store";
 
 export function useMedicinesHub(patientId?: string | null) {
-  const { sessionProfile, lastSyncedAt, refreshSessionAndData } = useShongi();
+  const { sessionProfile, refreshSessionAndData } = useShongi();
+  const sessionUserId = sessionProfile?.id ?? null;
   const [hub, setHub] = useState<MedicinesHubPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +25,7 @@ export function useMedicinesHub(patientId?: string | null) {
   const isBn = sessionProfile?.language === "bn";
 
   const refreshHub = useCallback(async () => {
-    if (!sessionProfile) return;
+    if (!sessionUserId) return;
     try {
       const qs = patientId ? `?patientId=${encodeURIComponent(patientId)}` : "";
       const res = await fetch(`/api/medicines/hub${qs}`, { cache: "no-store" });
@@ -45,10 +47,10 @@ export function useMedicinesHub(patientId?: string | null) {
     } finally {
       setLoading(false);
     }
-  }, [isBn, patientId, sessionProfile]);
+  }, [isBn, patientId, sessionUserId]);
 
   useEffect(() => {
-    if (!sessionProfile) return;
+    if (!sessionUserId) return;
     let active = true;
     const t = setTimeout(() => {
       if (active) void refreshHub();
@@ -57,32 +59,27 @@ export function useMedicinesHub(patientId?: string | null) {
       active = false;
       clearTimeout(t);
     };
-  }, [refreshHub, sessionProfile, lastSyncedAt]);
+  }, [refreshHub, sessionUserId]);
 
-  // Listen for live SSE updates across devices
+  // Listen for live updates across devices via shared single-tab SSE connection
   useEffect(() => {
-    if (!sessionProfile || typeof EventSource === "undefined") return;
-    let es: EventSource | null = null;
-    try {
-      es = new EventSource("/api/realtime/stream");
-      es.addEventListener("shongi", (ev: MessageEvent) => {
-        try {
-          const parsed = JSON.parse(String(ev.data)) as { type?: string };
-          if (
-            parsed.type === "medication_updated" ||
-            parsed.type === "dose_updated"
-          ) {
-            void refreshHub();
-          }
-        } catch {
-          // ignore
+    if (!sessionUserId) return;
+    return subscribeRealtimeClient(sessionUserId, {
+      onStatusChange(connected, reconnected) {
+        if (connected && reconnected) void refreshHub();
+      },
+      onEvent(parsed) {
+        if (
+          parsed.type === "medication_updated" ||
+          parsed.type === "dose_updated" ||
+          parsed.type === "grant_revoked" ||
+          parsed.type === "grant_updated"
+        ) {
+          void refreshHub();
         }
-      });
-    } catch {
-      // ignore
-    }
-    return () => es?.close();
-  }, [refreshHub, sessionProfile]);
+      },
+    });
+  }, [refreshHub, sessionUserId]);
 
   const scanPrescription = useCallback(
     async (input: {

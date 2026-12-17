@@ -88,6 +88,9 @@ function CaregiverPageInner() {
       onSelectParentUrl={(parentId) => {
         router.push(buildUrl({ parent: parentId }));
       }}
+      onOpenParentTab={(tab, parentId) => {
+        router.push(buildUrl({ tab, parent: parentId, view: null }));
+      }}
       onToggleAllActivityUrl={(show) => {
         router.push(
           buildUrl({
@@ -108,7 +111,7 @@ export default function CaregiverPage() {
     <Suspense
       fallback={
         <div className="min-h-dvh bg-white flex items-center justify-center p-6 text-[#626262] font-semibold">
-          Loading Caregiver workspace...
+          Loading… · লোড হচ্ছে…
         </div>
       }
     >

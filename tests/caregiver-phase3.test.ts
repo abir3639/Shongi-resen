@@ -1,7 +1,5 @@
-import fs from "node:fs";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createAccountLocal } from "@/lib/server/auth";
+import { TEST_BACKENDS, createBackendHarness } from "./helpers/test-backend";
 import {
   createPoolInvitation,
   listGrantsForUser,
@@ -20,36 +18,17 @@ import {
   respondToCoverageRequest,
 } from "@/lib/server/caregiver-family-service";
 import { upsertCaregiverAvailability } from "@/lib/server/caregiver-profile-service";
-import { setTestPgExecutor } from "@/lib/server/db";
 import { listNotificationsForUser } from "@/lib/server/push";
-import { resetDbConnectionForTests } from "@/lib/server/sqlite-db";
 
-describe("Phase 3 — Family Circle, Shared Tasks, Local Helper Isolation, Coverage, Family Notes & Good Time to Call", () => {
-  const DB_PATH = path.join(
-    process.cwd(),
-    ".shongi-local",
-    `vitest-cg-p3-${process.pid}.sqlite`
-  );
+describe.each(TEST_BACKENDS)("Phase 3 — Family Circle, Shared Tasks, Local Helper Isolation, Coverage, Family Notes & Good Time to Call [%s]", (backend) => {
+  const harness = createBackendHarness(backend, "cg-p3");
 
-  beforeAll(() => {
-    setTestPgExecutor(null);
-    process.env.SHONGI_LOCAL_DB_PATH = DB_PATH;
-    resetDbConnectionForTests();
-  });
+  beforeAll(() => harness.start());
 
-  afterAll(() => {
-    resetDbConnectionForTests();
-    for (const suffix of ["", "-wal", "-shm"]) {
-      try {
-        fs.unlinkSync(`${DB_PATH}${suffix}`);
-      } catch {
-        // ignore missing sidecars
-      }
-    }
-  });
+  afterAll(() => harness.stop());
 
   it("enforces atomic single-winner task acceptance, local_helper strict task/history isolation, expiring travel coverage without widening access, and voluntarily shared call-time overlap", async () => {
-    const { profile: ma } = await createAccountLocal({
+    const { profile: ma } = await harness.createAccount({
       email: "p3-ma@example.com",
       password: "Password123!",
       role: "guardian",
@@ -57,7 +36,7 @@ describe("Phase 3 — Family Circle, Shared Tasks, Local Helper Isolation, Cover
       displayName: "Ma",
       timezone: "Asia/Dhaka",
     });
-    const { profile: mim } = await createAccountLocal({
+    const { profile: mim } = await harness.createAccount({
       email: "p3-mim@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -65,7 +44,7 @@ describe("Phase 3 — Family Circle, Shared Tasks, Local Helper Isolation, Cover
       displayName: "Mim",
       timezone: "Europe/London",
     });
-    const { profile: rafi } = await createAccountLocal({
+    const { profile: rafi } = await harness.createAccount({
       email: "p3-rafi@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -73,7 +52,7 @@ describe("Phase 3 — Family Circle, Shared Tasks, Local Helper Isolation, Cover
       displayName: "Rafi",
       timezone: "Asia/Dhaka",
     });
-    const { profile: sadia } = await createAccountLocal({
+    const { profile: sadia } = await harness.createAccount({
       email: "p3-sadia@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -81,7 +60,7 @@ describe("Phase 3 — Family Circle, Shared Tasks, Local Helper Isolation, Cover
       displayName: "Sadia",
       timezone: "Asia/Dhaka",
     });
-    const { profile: helper } = await createAccountLocal({
+    const { profile: helper } = await harness.createAccount({
       email: "p3-helper@example.com",
       password: "Password123!",
       role: "caregiver",

@@ -10,10 +10,12 @@ import type {
   LetterPaperStyle,
   LudoRoomRecord,
 } from "@/lib/domain/adda-types";
+import { subscribeRealtimeClient } from "@/lib/realtime-client";
 import { useShongi } from "@/lib/store";
 
 export function useAddaHub() {
-  const { sessionProfile, lastSyncedAt } = useShongi();
+  const { sessionProfile } = useShongi();
+  const sessionUserId = sessionProfile?.id ?? null;
   const [hub, setHub] = useState<AddaHubPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -21,7 +23,7 @@ export function useAddaHub() {
   const isBn = sessionProfile?.language === "bn";
 
   const refreshHub = useCallback(async () => {
-    if (!sessionProfile) return;
+    if (!sessionUserId) return;
     try {
       const res = await fetch("/api/adda/hub", { cache: "no-store" });
       if (!res.ok) {
@@ -42,10 +44,10 @@ export function useAddaHub() {
     } finally {
       setLoading(false);
     }
-  }, [isBn, sessionProfile]);
+  }, [isBn, sessionUserId]);
 
   useEffect(() => {
-    if (!sessionProfile) return;
+    if (!sessionUserId) return;
     let active = true;
     const timer = setTimeout(() => {
       if (active) void refreshHub();
@@ -54,32 +56,27 @@ export function useAddaHub() {
       active = false;
       clearTimeout(timer);
     };
-  }, [refreshHub, sessionProfile, lastSyncedAt]);
+  }, [refreshHub, sessionUserId]);
 
-  // Live SSE sync for letters, shared garden, memory stories & multiplayer Ludo
+  // Live sync for letters, shared garden, memory stories & multiplayer Ludo via shared SSE
   useEffect(() => {
-    if (!sessionProfile || typeof EventSource === "undefined") return;
-    let es: EventSource | null = null;
-    try {
-      es = new EventSource("/api/realtime/stream");
-      es.addEventListener("shongi", (ev: MessageEvent) => {
-        try {
-          const parsed = JSON.parse(String(ev.data)) as { type?: string };
-          if (
-            parsed.type === "adda_updated" ||
-            parsed.type === "ludo_updated"
-          ) {
-            void refreshHub();
-          }
-        } catch {
-          // ignore malformed event
+    if (!sessionUserId) return;
+    return subscribeRealtimeClient(sessionUserId, {
+      onStatusChange(connected, reconnected) {
+        if (connected && reconnected) void refreshHub();
+      },
+      onEvent(parsed) {
+        if (
+          parsed.type === "adda_updated" ||
+          parsed.type === "ludo_updated" ||
+          parsed.type === "grant_revoked" ||
+          parsed.type === "grant_updated"
+        ) {
+          void refreshHub();
         }
-      });
-    } catch {
-      // ignore SSE fallback
-    }
-    return () => es?.close();
-  }, [refreshHub, sessionProfile]);
+      },
+    });
+  }, [refreshHub, sessionUserId]);
 
   const updatePreferences = useCallback(
     async (patch: Partial<AddaPreferences>) => {

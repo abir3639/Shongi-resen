@@ -10,6 +10,7 @@ import React, {
   useState,
 } from "react";
 import { clearCaregiverAccountOfflineData } from "@/lib/caregiver-offline-queue";
+import { subscribeRealtimeClient } from "@/lib/realtime-client";
 import type {
   AuthProfile,
   CaregiverOverviewPayload,
@@ -413,6 +414,10 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const roleFetchSeqRef = useRef(0);
+  const roleFetchAbortRef = useRef<AbortController | null>(null);
+  const sseDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const fetchRolePayload = useCallback(async (profile: AuthProfile | null) => {
     if (!profile) {
       setGuardianData(null);
@@ -421,12 +426,22 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    roleFetchAbortRef.current?.abort();
+    const controller = new AbortController();
+    roleFetchAbortRef.current = controller;
+    const reqId = ++roleFetchSeqRef.current;
+
     setSyncStatus("syncing");
     try {
       if (profile.role === "guardian") {
-        const res = await fetch("/api/guardian/today", { cache: "no-store" });
+        const res = await fetch("/api/guardian/today", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (reqId !== roleFetchSeqRef.current) return;
         if (res.ok) {
           const data = (await res.json()) as GuardianTodayPayload;
+          if (reqId !== roleFetchSeqRef.current) return;
           setGuardianData(data);
           setCaregiverData(null);
           setSyncStatus("synced");
@@ -434,9 +449,14 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
           return;
         }
       } else {
-        const res = await fetch("/api/caregiver/overview", { cache: "no-store" });
+        const res = await fetch("/api/caregiver/overview", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (reqId !== roleFetchSeqRef.current) return;
         if (res.ok) {
           const data = (await res.json()) as CaregiverOverviewPayload;
+          if (reqId !== roleFetchSeqRef.current) return;
           setCaregiverData(data);
           setGuardianData(null);
           setSyncStatus("synced");
@@ -445,7 +465,9 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
         }
       }
       setSyncStatus("error");
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (reqId !== roleFetchSeqRef.current) return;
       setSyncStatus(
         typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "error"
       );
@@ -532,58 +554,96 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [refreshSessionAndData]);
 
-  // Online/offline listeners + auto-flush pending writes on reconnect
+  // Online/offline/visibility listeners + auto-flush pending writes AND recover syncStatus on reconnect
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handleOnline = () => {
-      if (sessionProfile) {
-        void flushPendingQueue(sessionProfile);
+      const prof = sessionProfileRef.current;
+      if (!prof) return;
+      if (pendingRef.current.length > 0) {
+        void flushPendingQueue(prof);
+      } else {
+        void fetchRolePayload(prof);
       }
     };
     const handleOffline = () => {
       setSyncStatus("offline");
       setRealtimeConnected(false);
     };
+    const handleVisibility = () => {
+      if (
+        document.visibilityState === "visible" &&
+        (typeof navigator === "undefined" || navigator.onLine) &&
+        sessionProfileRef.current
+      ) {
+        void fetchRolePayload(sessionProfileRef.current);
+      }
+    };
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [flushPendingQueue, sessionProfile]);
+  }, [fetchRolePayload, flushPendingQueue]);
 
-  // Real-time SSE subscription while signed in
+  // Shared single-connection SSE subscription while signed in
   const sessionUserId = sessionProfile?.id ?? null;
+  const realtimeConnectedRef = useRef(false);
+  useEffect(() => {
+    realtimeConnectedRef.current = realtimeConnected;
+  }, [realtimeConnected]);
+
   useEffect(() => {
     if (!sessionUserId) {
       return;
     }
 
-    const source = new EventSource("/api/realtime/stream");
-    source.addEventListener("connected", () => {
-      setRealtimeConnected(true);
-    });
-    source.addEventListener("shongi", (event) => {
-      try {
-        const parsed = JSON.parse((event as MessageEvent).data) as {
-          type?: string;
-        };
+    const scheduleRefetch = () => {
+      if (sseDebounceRef.current) clearTimeout(sseDebounceRef.current);
+      sseDebounceRef.current = setTimeout(() => {
+        sseDebounceRef.current = null;
+        if (sessionProfileRef.current) {
+          void fetchRolePayload(sessionProfileRef.current);
+        }
+      }, 150);
+    };
+
+    const unsub = subscribeRealtimeClient(sessionUserId, {
+      onStatusChange(connected, reconnected) {
+        realtimeConnectedRef.current = connected;
+        setRealtimeConnected(connected);
+        if (connected && reconnected && sessionProfileRef.current) {
+          void fetchRolePayload(sessionProfileRef.current);
+        }
+      },
+      onEvent(parsed) {
         if (parsed.type === "grant_revoked") {
           setCaregiverData(null);
         }
-      } catch {
-        // ignore
+        scheduleRefetch();
+      },
+    });
+
+    // Fallback poll while realtime SSE is disconnected on serverless / flaky mobile networks
+    const fallbackPoll = setInterval(() => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        return;
       }
-      if (sessionProfileRef.current) {
+      if (!realtimeConnectedRef.current && sessionProfileRef.current) {
         void fetchRolePayload(sessionProfileRef.current);
       }
-    });
-    source.onerror = () => {
-      setRealtimeConnected(false);
-    };
+    }, 45_000);
 
     return () => {
-      source.close();
+      if (sseDebounceRef.current) {
+        clearTimeout(sseDebounceRef.current);
+        sseDebounceRef.current = null;
+      }
+      clearInterval(fallbackPoll);
+      unsub();
       setRealtimeConnected(false);
     };
   }, [fetchRolePayload, sessionUserId]);
@@ -957,9 +1017,41 @@ export function ShongiProvider({ children }: { children: React.ReactNode }) {
 
   const resolveSos = useCallback(
     async (incidentId: string) => {
-      await mutateWithOfflineQueue(`/api/sos/${incidentId}/resolve`, "POST", {});
+      if (!sessionProfile) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        notify(
+          effectiveLang === "bn"
+            ? "অফলাইনে জরুরি SOS বন্ধ করা যাবে না। ইন্টারনেট সংযোগ পরীক্ষা করুন।"
+            : "Cannot resolve an active SOS while offline. Check your connection."
+        );
+        return;
+      }
+      try {
+        const res = await fetch(`/api/sos/${incidentId}/resolve`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        if (!res.ok) {
+          const err = (await res.json().catch(() => ({}))) as { error?: string };
+          notify(
+            err.error ||
+              (effectiveLang === "bn"
+                ? "SOS বন্ধ করা যায়নি।"
+                : "Could not resolve SOS.")
+          );
+          return;
+        }
+        await fetchRolePayload(sessionProfile);
+      } catch {
+        notify(
+          effectiveLang === "bn"
+            ? "নেটওয়ার্ক সমস্যা — SOS বন্ধ করা যায়নি।"
+            : "Network error — could not resolve SOS."
+        );
+      }
     },
-    [mutateWithOfflineQueue]
+    [effectiveLang, fetchRolePayload, notify, sessionProfile]
   );
 
   const acknowledgeSos = useCallback(

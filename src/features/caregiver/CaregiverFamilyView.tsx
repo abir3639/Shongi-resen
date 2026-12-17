@@ -275,7 +275,21 @@ export function CaregiverFamilyView({
         notify(
           isBn ? "কভারেজ অনুরোধ পাঠানো হয়েছে।" : "Travel coverage request sent."
         );
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        notify(
+          d.error ||
+            (isBn
+              ? "কভারেজ অনুরোধ পাঠানো যায়নি।"
+              : "Could not create coverage request.")
+        );
       }
+    } catch {
+      notify(
+        isBn
+          ? "ইন্টারনেট সংযোগ নেই। আবার চেষ্টা করুন।"
+          : "No connection. Please try again."
+      );
     } finally {
       setCreatingCov(false);
     }
@@ -297,7 +311,19 @@ export function CaregiverFamilyView({
         notify(
           isBn ? "কভারেজ অবস্থা আপডেট হয়েছে।" : "Coverage status updated."
         );
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        notify(
+          d.error ||
+            (isBn ? "কভারেজ আপডেট করা যায়নি।" : "Could not update coverage.")
+        );
       }
+    } catch {
+      notify(
+        isBn
+          ? "ইন্টারনেট সংযোগ নেই। আবার চেষ্টা করুন।"
+          : "No connection. Please try again."
+      );
     } finally {
       setBusyId(null);
     }

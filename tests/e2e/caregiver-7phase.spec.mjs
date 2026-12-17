@@ -161,6 +161,16 @@ async function main() {
   const server = spawn(process.execPath, [nextBin, "start", "-H", "127.0.0.1", "-p", String(PORT)], {
     env: {
       ...process.env,
+      // PHASE8_ISOLATED_ENV: never let local E2E reach hosted Supabase/Postgres or Gemini
+      GEMINI_API_KEY: "",
+      POSTGRES_URL: "",
+      POSTGRES_PRISMA_URL: "",
+      POSTGRES_URL_NON_POOLING: "",
+      DATABASE_URL: "",
+      NEXT_PUBLIC_SUPABASE_URL: "",
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "",
+      SUPABASE_SERVICE_ROLE_KEY: "",
+      VAPID_PRIVATE_KEY: "",
       SHONGI_BACKEND_MODE: "local",
       SHONGI_LOCAL_DB_PATH: DB_PATH,
       NEXT_PUBLIC_APP_URL: BASE_URL,

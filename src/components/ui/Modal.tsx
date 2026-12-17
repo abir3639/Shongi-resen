@@ -9,11 +9,29 @@ interface ModalProps {
   onClose: () => void;
   title: string;
   children: React.ReactNode;
+  /** Accessible label for the close button (defaults to English). */
+  closeLabel?: string;
 }
 
-export function Modal({ open, onClose, title, children }: ModalProps) {
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+  closeLabel = "Close dialog",
+}: ModalProps) {
   const headingId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  // Keep the latest onClose without re-running the focus effect. Callers pass
+  // inline arrow functions, so depending on onClose would re-run the effect on
+  // every parent re-render (each keystroke), stealing focus from inputs.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -26,7 +44,27 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
     });
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        onCloseRef.current();
+        return;
+      }
+      // Simple focus trap so keyboard users stay inside the dialog
+      if (e.key === "Tab" && dialogRef.current) {
+        const nodes = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        ).filter((el) => el.offsetParent !== null);
+        if (!nodes.length) return;
+        const first = nodes[0];
+        const last = nodes[nodes.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey && (active === first || active === dialogRef.current)) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && active === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKey);
 
@@ -36,7 +74,7 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
       document.body.style.overflow = prevOverflow;
       prevActive?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open || typeof document === "undefined") return null;
 
@@ -47,7 +85,7 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
       aria-modal="true"
       aria-labelledby={headingId}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) onCloseRef.current();
       }}
     >
       <div
@@ -69,7 +107,7 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close dialog"
+            aria-label={closeLabel}
             className="shongi-tap-scale min-h-11 min-w-11 sm:min-h-12 sm:min-w-12 rounded-full bg-canvas border border-border-soft flex items-center justify-center text-ink hover:bg-peach-soft transition-colors cursor-pointer shrink-0"
           >
             <X className="h-5 w-5" />

@@ -10,6 +10,10 @@ import type {
 import type { AuthProfile } from "@/lib/domain/types";
 import { normalizeTimezone } from "@/lib/timezone";
 import { AuthError, verifyPassword } from "./auth";
+import { createClient } from "@supabase/supabase-js";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { getSupabaseAnonKey, getSupabaseUrl } from "@/lib/supabase/env";
+import { isSupabaseServerConfigured } from "@/lib/supabase/server";
 import {
   dbExecute,
   dbQueryAll,
@@ -637,7 +641,7 @@ export async function getAccountDeletionPreview(
     activeCoverageCount,
     expenseEntriesCount,
     impactSummaryEn: [
-      `Your profile, sessions, availability and personal notification preferences will be permanently deleted.`,
+      `Your name, contact details, photo, sessions, availability and personal notification preferences will be erased. Shared family records you created (tasks, SOS notes) stay with the family, labelled "Former family member".`,
       linkedParentsCount > 0
         ? `You will be unlinked from ${linkedParentsCount} parent connection(s). Their own health records, medicines and memories will NOT be erased.`
         : "You currently have no active parent links.",
@@ -649,7 +653,7 @@ export async function getAccountDeletionPreview(
         : "No pending coverage requests are affected.",
     ],
     impactSummaryBn: [
-      `আপনার প্রোফাইল, সেশন, সময়সূচী ও ব্যক্তিগত নোটিফিকেশন সেটিংস স্থায়ীভাবে মুছে যাবে।`,
+      `আপনার নাম, যোগাযোগের তথ্য, ছবি, সেশন, সময়সূচী ও ব্যক্তিগত নোটিফিকেশন সেটিংস মুছে যাবে। আপনার তৈরি পারিবারিক রেকর্ড (কাজ, SOS নোট) পরিবারের কাছে "পূর্বের পরিবারের সদস্য" নামে থাকবে।`,
       linkedParentsCount > 0
         ? `${linkedParentsCount} জন অভিভাবকের সাথে আপনার সংযোগ বিচ্ছিন্ন হবে। তাঁদের ওষুধ, খাবার বা কোনো ব্যক্তিগত রেকর্ড মুছবে না।`
         : "আপনার বর্তমানে কোনো সক্রিয় অভিভাবক সংযোগ নেই।",
@@ -667,6 +671,11 @@ export async function deleteCaregiverAccountSafely(
   user: AuthProfile,
   input: { password?: string; confirmPhrase: string }
 ): Promise<{ deleted: true }> {
+  // Phase 8: this endpoint is caregiver-only. A parent calling it previously
+  // cascaded away their own medicines, meals, SOS history and memories.
+  if (user.role !== "caregiver") {
+    throw new AuthError("Only caregiver accounts can be deleted here.", 403);
+  }
   if (input.confirmPhrase.trim().toUpperCase() !== "DELETE") {
     throw new AuthError(
       "Type DELETE to confirm permanent account deletion.",
@@ -675,19 +684,36 @@ export async function deleteCaregiverAccountSafely(
     );
   }
 
-  // Reauthenticate against local password hash when present
-  const authRow = await dbQueryOne<{ password_hash?: string | null }>(
-    "SELECT password_hash FROM profiles WHERE id = ?",
+  // Reauthenticate: local password hash, or Supabase Auth password check
+  const authRow = await dbQueryOne<{ password_hash?: string | null; email: string }>(
+    "SELECT password_hash, email FROM profiles WHERE id = ?",
     [user.id]
   );
-  if (authRow?.password_hash) {
-    if (!input.password || !verifyPassword(input.password, authRow.password_hash)) {
+  if (isSupabaseServerConfigured()) {
+    const probe = createClient(getSupabaseUrl(), getSupabaseAnonKey(), {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { error } = await probe.auth.signInWithPassword({
+      email: authRow?.email || user.email,
+      password: input.password ?? "",
+    });
+    if (error) {
       throw new AuthError(
         "Password verification failed. Please enter your current password.",
         401,
         "REAUTH_FAILED"
       );
     }
+  } else if (
+    !authRow?.password_hash ||
+    !input.password ||
+    !verifyPassword(input.password, authRow.password_hash)
+  ) {
+    throw new AuthError(
+      "Password verification failed. Please enter your current password.",
+      401,
+      "REAUTH_FAILED"
+    );
   }
 
   const nowIso = new Date().toISOString();
@@ -720,7 +746,8 @@ export async function deleteCaregiverAccountSafely(
       [nowIso, user.id]
     );
 
-    // 3. Reassign family_pools.created_by if this caregiver originally created a pool that still has active members
+    // 3. Reassign family_pools.created_by if this caregiver originally created a pool.
+    //    Pools are never deleted here: they may hold a parent's historical records.
     const ownedPools = await tx.queryAll<{ id: string }>(
       "SELECT id FROM family_pools WHERE created_by = ?",
       [user.id]
@@ -735,17 +762,51 @@ export async function deleteCaregiverAccountSafely(
           otherMember.user_id,
           p.id,
         ]);
-      } else {
-        await tx.execute("DELETE FROM family_pools WHERE id = ?", [p.id]);
       }
     }
 
-    // 4. Delete sessions, availability, notifications, feedback & finally the user profile
+    // 4. Delete the caregiver's own private data
     await tx.execute("DELETE FROM sessions WHERE user_id = ?", [user.id]);
     await tx.execute("DELETE FROM push_subscriptions WHERE user_id = ?", [user.id]);
     await tx.execute("DELETE FROM notifications WHERE recipient_id = ?", [user.id]);
-    await tx.execute("DELETE FROM profiles WHERE id = ?", [user.id]);
+    for (const sql of [
+      "DELETE FROM caregiver_availability WHERE user_id = ?",
+      "DELETE FROM notification_preferences WHERE caregiver_id = ?",
+      "DELETE FROM consented_analytics_events WHERE user_id = ?",
+    ]) {
+      await tx.execute(sql, [user.id]);
+    }
+
+    // 5. Tombstone (anonymize) the profile instead of DELETE. ~80 foreign keys
+    //    reference profiles(id) ON DELETE CASCADE; a hard delete erased tasks,
+    //    SOS audit events, nudges and inventory history that belong to the
+    //    parent and siblings. Shared records now show "Former family member".
+    await tx.execute(
+      `UPDATE profiles SET
+         email = ?, full_name = 'Former family member', display_name = 'Former family member',
+         relationship_label = '', phone = '', verified_phone_at = NULL,
+         password_hash = ?, avatar_url = '', city = '', country = '',
+         analytics_consent = FALSE, deleted_at = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        `deleted+${user.id}@deleted.shongi.invalid`,
+        `deleted:${crypto.randomBytes(16).toString("hex")}`,
+        nowIso,
+        nowIso,
+        user.id,
+      ]
+    );
   });
+
+  // 6. Hosted: block future Supabase sign-ins for this identity (best effort).
+  if (isSupabaseServerConfigured()) {
+    try {
+      const admin = createSupabaseAdminClient();
+      await admin.auth.admin.updateUserById(user.id, { ban_duration: "876000h" });
+    } catch {
+      // Session lookups already reject profiles with deleted_at set.
+    }
+  }
 
   return { deleted: true };
 }

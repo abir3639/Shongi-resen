@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createAccountLocal } from "@/lib/server/auth";
+import { TEST_BACKENDS, createBackendHarness } from "./helpers/test-backend";
 import {
   createMedicationSchedule,
   createPoolInvitation,
@@ -22,40 +22,21 @@ import {
   revokeDoctorVisitShare,
   updateDoctorAppointment,
 } from "@/lib/server/caregiver-health-service";
-import { setTestPgExecutor } from "@/lib/server/db";
 import { generateDoctorVisitPdfBuffer } from "@/lib/server/doctor-visit-pdf";
 import { addSugarReadingForGuardian } from "@/lib/server/guardian-extras";
-import { resetDbConnectionForTests } from "@/lib/server/sqlite-db";
 
 const TINY_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-describe("Phase 4 — Health Tab, Synced Appointments, Bengali PDF Export, Expiring Shares, Private Vault & Stock Reconciliation", () => {
-  const DB_PATH = path.join(
-    process.cwd(),
-    ".shongi-local",
-    `vitest-cg-p4-${process.pid}.sqlite`
-  );
+describe.each(TEST_BACKENDS)("Phase 4 — Health Tab, Synced Appointments, Bengali PDF Export, Expiring Shares, Private Vault & Stock Reconciliation [%s]", (backend) => {
+  const harness = createBackendHarness(backend, "cg-p4");
 
-  beforeAll(() => {
-    setTestPgExecutor(null);
-    process.env.SHONGI_LOCAL_DB_PATH = DB_PATH;
-    resetDbConnectionForTests();
-  });
+  beforeAll(() => harness.start());
 
-  afterAll(() => {
-    resetDbConnectionForTests();
-    for (const suffix of ["", "-wal", "-shm"]) {
-      try {
-        fs.unlinkSync(`${DB_PATH}${suffix}`);
-      } catch {
-        // ignore missing sidecars
-      }
-    }
-  });
+  afterAll(() => harness.stop());
 
   it("enforces vault privacy, synchronized appointment cancellation, expiring/revoked shares, mixed stock unit guard & multi-page Bengali PDF generation", async () => {
-    const { profile: ma } = await createAccountLocal({
+    const { profile: ma } = await harness.createAccount({
       email: "p4-ma@example.com",
       password: "Password123!",
       role: "guardian",
@@ -63,7 +44,7 @@ describe("Phase 4 — Health Tab, Synced Appointments, Bengali PDF Export, Expir
       displayName: "মা (রহিমা)",
       timezone: "Asia/Dhaka",
     });
-    const { profile: mim } = await createAccountLocal({
+    const { profile: mim } = await harness.createAccount({
       email: "p4-mim@example.com",
       password: "Password123!",
       role: "caregiver",
@@ -71,7 +52,7 @@ describe("Phase 4 — Health Tab, Synced Appointments, Bengali PDF Export, Expir
       displayName: "Mim",
       timezone: "Europe/London",
     });
-    const { profile: restricted } = await createAccountLocal({
+    const { profile: restricted } = await harness.createAccount({
       email: "p4-limited@example.com",
       password: "Password123!",
       role: "caregiver",

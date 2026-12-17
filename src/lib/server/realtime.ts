@@ -11,6 +11,7 @@ export interface RealtimeMessage {
 
 const globalBus = globalThis as unknown as {
   __shongiRealtimeBus?: EventEmitter;
+  __shongiLastPruneMs?: number;
 };
 
 function getBus(): EventEmitter {
@@ -55,9 +56,13 @@ export async function publishRealtimeEvent(
     bus.emit(`user:${userId}`, msg);
   }
 
-  // Prune events older than 15 minutes
-  const cutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
-  await db.execute(`DELETE FROM ${table} WHERE created_at_utc < ?`, [cutoff]);
+  // Prune events older than 15 minutes at most once per minute
+  const nowMs = Date.now();
+  if (!globalBus.__shongiLastPruneMs || nowMs - globalBus.__shongiLastPruneMs > 60_000) {
+    globalBus.__shongiLastPruneMs = nowMs;
+    const cutoff = new Date(nowMs - 15 * 60 * 1000).toISOString();
+    await db.execute(`DELETE FROM ${table} WHERE created_at_utc < ?`, [cutoff]);
+  }
 }
 
 export async function getLatestRealtimeSeq(): Promise<number> {

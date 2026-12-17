@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import Link from "next/link";
 import {
   Bell,
   BellRing,
@@ -91,10 +92,22 @@ export function CaregiverAlertsView({
   const [expandedMatrixParent, setExpandedMatrixParent] = useState<
     string | null
   >(payload.availableParents[0]?.id ?? null);
+  const [quietDrafts, setQuietDrafts] = useState<
+    Record<string, { start: string; end: string }>
+  >({});
+  const quietTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   async function handleMarkRead(id: string) {
-    await fetch(`/api/notifications/${id}/read`, { method: "POST" });
-    await refreshSessionAndData();
+    try {
+      const res = await fetch(`/api/notifications/${id}/read`, { method: "POST" });
+      if (!res.ok) {
+        notify(isBn ? "আপডেট করা যায়নি।" : "Could not mark notification as read.");
+        return;
+      }
+      await refreshSessionAndData();
+    } catch {
+      notify(isBn ? "ইন্টারনেট সংযোগ নেই।" : "No connection.");
+    }
   }
 
   async function handleSafeSelfTest() {
@@ -110,7 +123,15 @@ export function CaregiverAlertsView({
             ? "নিরাপদ পরীক্ষামূলক বিজ্ঞপ্তি আপনার ইনবক্সে পাঠানো হয়েছে।"
             : "Safe self-test sent to your inbox only (no parent notified)."
         );
+      } else {
+        notify(
+          isBn
+            ? "পরীক্ষামূলক বিজ্ঞপ্তি পাঠানো যায়নি।"
+            : "Could not send self-test notification."
+        );
       }
+    } catch {
+      notify(isBn ? "ইন্টারনেট সংযোগ নেই।" : "No connection.");
     } finally {
       setSelfTestBusy(false);
     }
@@ -151,25 +172,36 @@ export function CaregiverAlertsView({
       return;
     }
 
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: vapidKey,
-    });
-    const json = sub.toJSON();
-    await fetch("/api/push/subscribe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        endpoint: json.endpoint,
-        keys: json.keys,
-      }),
-    });
-    setPushState(
-      isBn
-        ? "ওয়েব পুশ সাবস্ক্রিপশন সক্রিয় হয়েছে। লক-স্ক্রিনে ব্যক্তিগত তথ্য লুকানো থাকবে।"
-        : "Browser push enabled. Lock-screen previews keep private health details hidden."
-    );
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: vapidKey,
+      });
+      const json = sub.toJSON();
+      const res = await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          endpoint: json.endpoint,
+          keys: json.keys,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Status ${res.status}`);
+      }
+      setPushState(
+        isBn
+          ? "ওয়েব পুশ সাবস্ক্রিপশন সক্রিয় হয়েছে। লক-স্ক্রিনে ব্যক্তিগত তথ্য লুকানো থাকবে।"
+          : "Browser push enabled. Lock-screen previews keep private health details hidden."
+      );
+    } catch {
+      setPushState(
+        isBn
+          ? "ওয়েব পুশ সক্রিয় করা যায়নি। অ্যাপের ইনবক্স ও লাইভ আপডেট সক্রিয় আছে।"
+          : "Could not enable browser push right now. In-app inbox and live updates remain active."
+      );
+    }
   }
 
   async function savePref(pref: NotificationPreference) {
@@ -377,6 +409,7 @@ export function CaregiverAlertsView({
                       </span>
                       <input
                         type="checkbox"
+                        aria-label={isBn ? "রাতের নীরব সময় চালু করুন" : "Enable quiet hours"}
                         disabled={busy}
                         checked={pref.quietHoursEnabled}
                         onChange={(e) =>
@@ -391,27 +424,53 @@ export function CaregiverAlertsView({
                     <div className="flex items-center gap-1.5">
                       <input
                         type="time"
-                        disabled={busy || !pref.quietHoursEnabled}
-                        value={pref.quietStartHhmm}
-                        onChange={(e) =>
-                          void savePref({
-                            ...pref,
-                            quietStartHhmm: e.target.value,
-                          })
-                        }
+                        aria-label={isBn ? "নীরব সময় শুরু" : "Quiet hours start"}
+                        disabled={!pref.quietHoursEnabled}
+                        value={quietDrafts[p.id]?.start ?? pref.quietStartHhmm}
+                        onChange={(e) => {
+                          const nextStart = e.target.value;
+                          const nextEnd = quietDrafts[p.id]?.end ?? pref.quietEndHhmm;
+                          setQuietDrafts((prev) => ({
+                            ...prev,
+                            [p.id]: { start: nextStart, end: nextEnd },
+                          }));
+                          if (quietTimersRef.current[p.id]) {
+                            clearTimeout(quietTimersRef.current[p.id]);
+                          }
+                          quietTimersRef.current[p.id] = setTimeout(() => {
+                            void savePref({
+                              ...pref,
+                              quietStartHhmm: nextStart,
+                              quietEndHhmm: nextEnd,
+                            });
+                          }, 450);
+                        }}
                         className="flex-1 min-h-9 rounded-[8px] bg-white border border-[#EAEAEA] px-2 text-xs"
                       />
                       <span>–</span>
                       <input
                         type="time"
-                        disabled={busy || !pref.quietHoursEnabled}
-                        value={pref.quietEndHhmm}
-                        onChange={(e) =>
-                          void savePref({
-                            ...pref,
-                            quietEndHhmm: e.target.value,
-                          })
-                        }
+                        aria-label={isBn ? "নীরব সময় শেষ" : "Quiet hours end"}
+                        disabled={!pref.quietHoursEnabled}
+                        value={quietDrafts[p.id]?.end ?? pref.quietEndHhmm}
+                        onChange={(e) => {
+                          const nextEnd = e.target.value;
+                          const nextStart = quietDrafts[p.id]?.start ?? pref.quietStartHhmm;
+                          setQuietDrafts((prev) => ({
+                            ...prev,
+                            [p.id]: { start: nextStart, end: nextEnd },
+                          }));
+                          if (quietTimersRef.current[p.id]) {
+                            clearTimeout(quietTimersRef.current[p.id]);
+                          }
+                          quietTimersRef.current[p.id] = setTimeout(() => {
+                            void savePref({
+                              ...pref,
+                              quietStartHhmm: nextStart,
+                              quietEndHhmm: nextEnd,
+                            });
+                          }, 450);
+                        }}
                         className="flex-1 min-h-9 rounded-[8px] bg-white border border-[#EAEAEA] px-2 text-xs"
                       />
                     </div>
@@ -599,16 +658,26 @@ export function CaregiverAlertsView({
                   </p>
                 </div>
 
-                {!n.readAtUtc && (
-                  <button
-                    type="button"
-                    onClick={() => void handleMarkRead(n.id)}
-                    className="min-h-10 px-3 rounded-full bg-[#F4F4F4] border border-[#EAEAEA] text-xs font-bold text-[#191919] inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Check className="h-3.5 w-3.5 text-[#FF5900]" />
-                    <span>{isBn ? "পড়া হয়েছে" : "Mark read"}</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {n.deepLink && n.deepLink.startsWith("/caregiver") && (
+                    <Link
+                      href={n.deepLink}
+                      className="min-h-10 px-3 rounded-full bg-[#FFF1E6] text-[#C84400] text-xs font-bold inline-flex items-center"
+                    >
+                      {isBn ? "খুলুন" : "Open"}
+                    </Link>
+                  )}
+                  {!n.readAtUtc && (
+                    <button
+                      type="button"
+                      onClick={() => void handleMarkRead(n.id)}
+                      className="min-h-10 px-3 rounded-full bg-[#F4F4F4] border border-[#EAEAEA] text-xs font-bold text-[#191919] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Check className="h-3.5 w-3.5 text-[#FF5900]" />
+                      <span>{isBn ? "পড়া হয়েছে" : "Mark read"}</span>
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

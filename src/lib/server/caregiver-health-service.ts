@@ -2,7 +2,11 @@ import crypto from "node:crypto";
 import type { AuthProfile } from "@/lib/domain/types";
 import { getLocalDateInTimezone, normalizeTimezone } from "@/lib/timezone";
 import { AuthError, generateOpaqueToken, hashSecret } from "./auth";
-import { createCareTask, performCareTaskAction } from "./caregiver-family-service";
+import {
+  assertSameCareCircle,
+  createCareTask,
+  performCareTaskAction,
+} from "./caregiver-family-service";
 import {
   dbExecute,
   dbQueryAll,
@@ -11,6 +15,7 @@ import {
   parseJsonValue,
 } from "./db";
 import type { DoctorVisitReportPayload } from "./doctor-visit-pdf";
+import { createAndDispatchNotification } from "./push";
 
 export type VaultDocumentCategory =
   | "prescription"
@@ -58,6 +63,8 @@ export interface HealthVaultDocumentRecord {
   tags: string[];
   mimeType: string;
   fileDataUrl: string;
+  /** True when a file is stored; fetch it with getHealthVaultDocumentFile(). */
+  hasFile?: boolean;
   fileSizeBytes: number;
   ocrDraft: Record<string, unknown> | null;
   ocrSourceLabel: string;
@@ -70,6 +77,8 @@ export interface DoctorVisitShareRecord {
   id: string;
   guardianId: string;
   recipientLabel: string;
+  /** Display name of the family member who prepared the share (parent review). */
+  createdByName?: string | null;
   includedSections: string[];
   dateFrom: string;
   dateTo: string;
@@ -232,7 +241,8 @@ export async function listDoctorAppointments(
   guardianId: string
 ): Promise<DoctorAppointmentRecord[]> {
   const grant = await getAuthorizedHealthGrant(user, guardianId);
-  if (!grant.shareMedicines) return [];
+  // Phase 8: local helpers only see tasks explicitly assigned to them
+  if (!grant.shareMedicines || grant.roleTemplate === "local_helper") return [];
 
   const rows = await dbQueryAll<Record<string, unknown>>(
     `SELECT a.*, p.display_name AS assigned_to_name
@@ -292,6 +302,17 @@ export async function createDoctorAppointment(
   }
   const cleanTitle = input.title.trim();
   if (!cleanTitle) throw new AuthError("Appointment title is required.", 400);
+  if (Number.isNaN(Date.parse(input.scheduledAtUtc))) {
+    throw new AuthError("Appointment time is not a valid date.", 400);
+  }
+  if (user.role === "caregiver") {
+    await assertSameCareCircle(
+      input.guardianId,
+      grant.poolId,
+      input.assignedToId ?? null,
+      "person accompanying"
+    );
+  }
 
   const apptId = crypto.randomUUID();
   const tz = normalizeTimezone(input.timezone || grant.guardianTimezone);
@@ -349,7 +370,34 @@ export async function createDoctorAppointment(
   );
 
   const list = await listDoctorAppointments(user, input.guardianId);
-  return list.find((a) => a.id === apptId)!;
+  const created = list.find((a) => a.id === apptId)!;
+
+  // Phase 8: the parent is told about appointments family members add for them
+  if (user.role === "caregiver") {
+    const when = new Intl.DateTimeFormat("en-GB", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: tz,
+    }).format(new Date(input.scheduledAtUtc));
+    const whenBn = new Intl.DateTimeFormat("bn-BD", {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: tz,
+    }).format(new Date(input.scheduledAtUtc));
+    await createAndDispatchNotification({
+      recipientId: input.guardianId,
+      guardianId: input.guardianId,
+      category: "appointments",
+      priority: "routine",
+      titleEn: `${user.displayName} added a doctor appointment`,
+      titleBn: `${user.displayName} একটি ডাক্তার অ্যাপয়েন্টমেন্ট যোগ করেছেন`,
+      bodyEn: `${cleanTitle} · ${when}`,
+      bodyBn: `${cleanTitle} · ${whenBn}`,
+      deepLink: "/parent",
+      dedupeKey: `appt-new:${apptId}`,
+    });
+  }
+  return created;
 }
 
 export async function updateDoctorAppointment(
@@ -464,7 +512,8 @@ export async function listHealthVaultDocuments(
   const isGuardian = user.id === guardianId && user.role === "guardian";
 
   // Restricted caregiver without share_medicines CANNOT list or search health vault!
-  if (!isGuardian && !grant.shareMedicines) {
+  // Phase 8: local helpers never see the vault.
+  if (!isGuardian && (!grant.shareMedicines || grant.roleTemplate === "local_helper")) {
     return [];
   }
 
@@ -493,7 +542,11 @@ export async function listHealthVaultDocuments(
       notes: String(r.notes ?? ""),
       tags: parseJsonValue<string[]>(r.tags_json, []),
       mimeType: String(r.mime_type ?? "application/octet-stream"),
-      fileDataUrl: String(r.file_data_url ?? ""),
+      // Phase 8: lists return metadata only. Base64 files are fetched one at a
+      // time via getHealthVaultDocumentFile() so responses stay under Vercel's
+      // 4.5 MB serverless response limit.
+      fileDataUrl: "",
+      hasFile: Boolean(r.file_data_url),
       fileSizeBytes: Number(r.file_size_bytes ?? 0),
       ocrDraft: parseJsonValue<Record<string, unknown> | null>(
         r.ocr_draft_json,
@@ -553,9 +606,11 @@ export async function createHealthVaultDocument(
     }
     mimeType = match[1].toLowerCase();
     fileSizeBytes = Math.floor((fileDataUrl.length * 3) / 4);
-    if (fileSizeBytes > 4_500_000) {
+    // Phase 8: Vercel serverless request bodies are capped at 4.5 MB, and base64
+    // adds ~33%, so the real file limit is ~3 MB.
+    if (fileSizeBytes > 3_200_000) {
       throw new AuthError(
-        "Document exceeds maximum upload size (4 MB).",
+        "Document exceeds maximum upload size (3 MB). Try a smaller photo or PDF.",
         413,
         "VAULT_FILE_TOO_LARGE"
       );
@@ -596,6 +651,39 @@ export async function createHealthVaultDocument(
   return docs.find((d) => d.id === id)!;
 }
 
+/** Returns one vault document's file, re-checking the same visibility rules as the list. */
+export async function getHealthVaultDocumentFile(
+  user: AuthProfile,
+  documentId: string
+): Promise<{ id: string; mimeType: string; fileDataUrl: string }> {
+  const row = await dbQueryOne<{
+    id: string;
+    guardian_id: string;
+    mime_type: string;
+    file_data_url: string | null;
+    shared_with_caregivers: number | boolean;
+  }>(
+    "SELECT id, guardian_id, mime_type, file_data_url, shared_with_caregivers FROM health_vault_documents WHERE id = ?",
+    [documentId]
+  );
+  if (!row) throw new AuthError("Document not found.", 404);
+  const grant = await getAuthorizedHealthGrant(user, row.guardian_id);
+  const isGuardian = user.id === row.guardian_id && user.role === "guardian";
+  if (
+    !isGuardian &&
+    (!grant.shareMedicines ||
+      grant.roleTemplate === "local_helper" ||
+      !row.shared_with_caregivers)
+  ) {
+    throw new AuthError("You do not have access to this document.", 403);
+  }
+  return {
+    id: row.id,
+    mimeType: row.mime_type || "application/octet-stream",
+    fileDataUrl: row.file_data_url || "",
+  };
+}
+
 export async function deleteHealthVaultDocument(
   user: AuthProfile,
   documentId: string
@@ -610,6 +698,10 @@ export async function deleteHealthVaultDocument(
   if (!row) throw new AuthError("Document not found.", 404);
   if (user.id !== row.guardian_id && user.id !== row.uploaded_by) {
     throw new AuthError("Only the parent or uploader can delete this document.", 403);
+  }
+  // Phase 8: an uploader whose access was revoked can no longer delete parent records
+  if (user.id !== row.guardian_id) {
+    await getAuthorizedHealthGrant(user, row.guardian_id);
   }
   await dbExecute("DELETE FROM health_vault_documents WHERE id = ?", [
     documentId,
@@ -633,6 +725,9 @@ export async function buildDoctorVisitReport(
   }
 ): Promise<DoctorVisitReportPayload> {
   const grant = await getAuthorizedHealthGrant(user, input.guardianId);
+  if (grant.roleTemplate === "local_helper") {
+    throw new AuthError("Local helpers cannot prepare doctor-visit reports.", 403);
+  }
   const selected = new Set(input.sections);
   const omitted: string[] = [];
 
@@ -855,6 +950,22 @@ export async function createDoctorVisitShare(
     ]
   );
 
+  // Phase 8: the parent must approve before anyone can open the link, so tell them.
+  if (!isParent) {
+    await createAndDispatchNotification({
+      recipientId: input.guardianId,
+      guardianId: input.guardianId,
+      category: "appointments",
+      priority: "routine",
+      titleEn: `${user.displayName} asks to share your doctor-visit summary`,
+      titleBn: `${user.displayName} আপনার ডাক্তার দেখানোর সারসংক্ষেপ শেয়ার করতে অনুমতি চাইছেন`,
+      bodyEn: `For ${input.recipientLabel.trim() || "a clinician"}. Open Family to approve or decline.`,
+      bodyBn: `${input.recipientLabel.trim() || "ডাক্তারের"} জন্য। অনুমোদন বা বাতিল করতে পরিবার পেজ খুলুন।`,
+      deepLink: "/connect",
+      dedupeKey: `dv-share:${id}`,
+    });
+  }
+
   return {
     rawToken,
     share: {
@@ -949,13 +1060,16 @@ export async function listDoctorVisitShares(
   user: AuthProfile,
   guardianId: string
 ): Promise<DoctorVisitShareRecord[]> {
-  await getAuthorizedHealthGrant(user, guardianId);
+  const grant = await getAuthorizedHealthGrant(user, guardianId);
+  if (grant.roleTemplate === "local_helper") return [];
   const rows = await dbQueryAll<Record<string, unknown>>(
-    `SELECT id, guardian_id, recipient_label, included_sections_json,
-            date_from, date_to, parent_authorized_at, expires_at_utc, revoked_at_utc, created_at_utc
-     FROM doctor_visit_shares
-     WHERE guardian_id = ?
-     ORDER BY created_at_utc DESC
+    `SELECT s.id, s.guardian_id, s.recipient_label, s.included_sections_json,
+            s.date_from, s.date_to, s.parent_authorized_at, s.expires_at_utc, s.revoked_at_utc, s.created_at_utc,
+            p.display_name AS created_by_name
+     FROM doctor_visit_shares s
+     LEFT JOIN profiles p ON p.id = s.created_by
+     WHERE s.guardian_id = ?
+     ORDER BY s.created_at_utc DESC
      LIMIT 20`,
     [guardianId]
   );
@@ -963,6 +1077,7 @@ export async function listDoctorVisitShares(
     id: String(r.id),
     guardianId: String(r.guardian_id),
     recipientLabel: String(r.recipient_label ?? ""),
+    createdByName: (r.created_by_name as string | null) ?? null,
     includedSections: parseJsonValue<string[]>(r.included_sections_json, []),
     dateFrom: String(r.date_from),
     dateTo: String(r.date_to),
@@ -1093,7 +1208,7 @@ export async function reconcileMedicineInventory(
     await tx.execute(
       `INSERT INTO medicine_inventory_transactions (
         id, inventory_id, patient_id, delta_quantity, unit, reason, note, actor_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, 'manual_adjustment', ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, 'manual_correction', ?, ?, ?)`,
       [
         crypto.randomUUID(),
         inventoryId,

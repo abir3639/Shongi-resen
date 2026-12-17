@@ -180,6 +180,7 @@ export function CaregiverShell({
             <button
               type="button"
               onClick={() => setLanguage(isBn ? "en" : "bn")}
+              aria-label={isBn ? "Switch to English" : "বাংলা ভাষায় পরিবর্তন করুন"}
               className="min-h-10 rounded-[11px] bg-[#F4F4F4] hover:bg-[#EAEAEA] px-2.5 lg:px-3 text-[13px] font-semibold text-[#191919] inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Languages className="h-3.5 w-3.5 text-[#626262]" />
@@ -224,6 +225,7 @@ export function CaregiverShell({
           <button
             type="button"
             onClick={() => setLanguage(isBn ? "en" : "bn")}
+            aria-label={isBn ? "Switch to English" : "বাংলা ভাষায় পরিবর্তন করুন"}
             className="min-h-10 px-3 rounded-[11px] bg-[#F4F4F4] text-[#191919] text-xs font-bold cursor-pointer"
           >
             {isBn ? "EN" : "বাংলা"}

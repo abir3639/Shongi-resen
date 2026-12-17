@@ -958,6 +958,9 @@ function initSchema(db: DatabaseSync) {
     ["ramadan_routine_opt_in", "INTEGER NOT NULL DEFAULT 0"],
     ["analytics_consent", "INTEGER NOT NULL DEFAULT 0"],
     ["ai_processing_consent", "INTEGER NOT NULL DEFAULT 1"],
+    // Phase 8: account deletion tombstones the profile instead of cascading
+    // deletes through shared family records.
+    ["deleted_at", "TEXT"],
   ]);
 
   addColsIfMissing("guardian_sharing_grants", [

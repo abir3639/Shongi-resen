@@ -4,6 +4,7 @@ import { requireServerSession } from "@/lib/server/auth";
 import {
   createHealthVaultDocument,
   deleteHealthVaultDocument,
+  getHealthVaultDocumentFile,
   listHealthVaultDocuments,
 } from "@/lib/server/caregiver-health-service";
 import { jsonError, jsonOk } from "@/lib/server/http";
@@ -26,7 +27,7 @@ const CreateVaultSchema = z.object({
   notes: z.string().max(800).optional(),
   tags: z.array(z.string().max(40)).max(12).optional(),
   mimeType: z.string().max(80).optional(),
-  fileDataUrl: z.string().max(6_500_000).optional(),
+  fileDataUrl: z.string().max(4_400_000).optional(),
   ocrDraft: z.record(z.string(), z.unknown()).nullable().optional(),
   ocrSourceLabel: z.string().max(120).optional(),
   sharedWithCaregivers: z.boolean().optional(),
@@ -37,6 +38,12 @@ export async function GET(request: Request) {
   try {
     const user = await requireServerSession();
     const { searchParams } = new URL(request.url);
+    // Phase 8: single-document file fetch (lists return metadata only)
+    const documentId = searchParams.get("id");
+    if (documentId) {
+      const file = await getHealthVaultDocumentFile(user, documentId);
+      return jsonOk({ file });
+    }
     const parentId = searchParams.get("parent");
     if (!parentId) return jsonOk({ documents: [] });
     const category = searchParams.get("category") ?? "all";

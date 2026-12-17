@@ -463,6 +463,8 @@ export function CaregiverProfileView({
         setBundle(data);
         await refreshSessionAndData();
         notify(isBn ? "পছন্দ সংরক্ষিত হয়েছে।" : "Preference saved.");
+      } else {
+        notify(isBn ? "সংরক্ষণ করা যায়নি।" : "Could not save preference.");
       }
     } catch {
       notify(isBn ? "সংরক্ষণ করা যায়নি।" : "Could not save preference.");
@@ -572,7 +574,11 @@ export function CaregiverProfileView({
             ? "আপনার মতামত সংরক্ষিত হয়েছে — ধন্যবাদ!"
             : "Thank you — your feedback has been saved."
         );
+      } else {
+        notify(isBn ? "মতামত পাঠানো যায়নি।" : "Could not send feedback.");
       }
+    } catch {
+      notify(isBn ? "ইন্টারনেট সংযোগ নেই।" : "No connection.");
     } finally {
       setSendingFeedback(false);
     }
