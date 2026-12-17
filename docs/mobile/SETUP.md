@@ -81,21 +81,21 @@ Preview APK builds (`EXPO_PUBLIC_SHONGI_ENV=staging`) and physical devices conne
 
 ---
 
-## 4. Installing & Testing the Standalone Android Preview APK
+## 4. Installing the Standalone Production Android APK
 
-The standalone preview APK (`apps/mobile/artifacts/shongi-preview-v0.1.0.apk`, package `com.shongi.app.preview`) bundles its own Hermes JavaScript bytecode and requires **no Metro dev server**.
+The standalone production APK (`apps/mobile/artifacts/shongi-v0.1.0.apk`, app name **Shongi**, package `com.shongi.app`) bundles its own Hermes JavaScript bytecode, requires **no Metro dev server**, and connects directly to **`https://shongi-resen.vercel.app`** (sharing your live Supabase Auth accounts and PostgreSQL database with the web app).
 
 ### Option A — Direct Phone Install
-1. Copy `apps/mobile/artifacts/shongi-preview-v0.1.0.apk` to your Android phone (USB, Google Drive, or local share).
+1. Copy `apps/mobile/artifacts/shongi-v0.1.0.apk` to your Android phone (USB, Google Drive, or local share).
 2. Tap the APK file on Android and enable **Install unknown apps** if prompted.
-3. Launch **Shongi Preview**, configure your backend URL on the Welcome screen, and test.
+3. Launch **Shongi**, enjoy the native opening animation & Welcome page, and sign in with any account you already created on the web.
 
 ### Option B — Install via ADB (USB Debugging / Emulator)
 
 ```powershell
 & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" devices -l
-& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r "apps\mobile\artifacts\shongi-preview-v0.1.0.apk"
-& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" shell monkey -p com.shongi.app.preview -c android.intent.category.LAUNCHER 1
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" install -r "apps\mobile\artifacts\shongi-v0.1.0.apk"
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" shell monkey -p com.shongi.app -c android.intent.category.LAUNCHER 1
 ```
 
 ---
