@@ -128,6 +128,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile(fresh.profile);
         setGuardianData(fresh);
         setCaregiverData(null);
+        setIsOnline(true);
         setLastSyncedAt(new Date().toISOString());
         await writeAccountCache(currentProfile.id, "guardian_today", fresh);
         reconcileLocalMedicineReminders(

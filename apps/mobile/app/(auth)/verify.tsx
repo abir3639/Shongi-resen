@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { StyleSheet, TextInput, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { shongiApi } from "@/lib/api-client";
 import { useAuth } from "@/lib/AuthProvider";
@@ -10,6 +10,7 @@ import {
   ShongiHeader,
   ShongiText,
 } from "@/components/ShongiUI";
+import { KeyboardAwareScrollView } from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 import type { AuthProfile } from "@shongi/shared";
 
@@ -43,7 +44,7 @@ export default function VerifyScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: palette.bg }]}>
       <ShongiHeader />
-      <ScrollView contentContainerStyle={styles.content}>
+      <KeyboardAwareScrollView contentContainerStyle={styles.content} baseBottomPadding={36}>
         <ShongiText size={26} weight="800">
           {isBengali ? "আপনার অ্যাকাউন্ট যাচাই করুন" : "Verify your account"}
         </ShongiText>
@@ -80,7 +81,7 @@ export default function VerifyScreen() {
           onPress={() => router.replace("/(auth)/onboarding" as never)}
           variant="ghost"
         />
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </View>
   );
 }

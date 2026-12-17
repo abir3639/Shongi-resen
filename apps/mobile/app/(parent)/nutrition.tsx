@@ -9,6 +9,7 @@ import {
   ShongiText,
 } from "@/components/ShongiUI";
 import { SosSheet } from "@/components/SosSheet";
+import { useTabBarScrollPadding } from "@/components/KeyboardAware";
 import { SHONGI_SPACING } from "@/theme/tokens";
 
 const SENIOR_RECIPES = [
@@ -49,6 +50,7 @@ const SENIOR_RECIPES = [
 
 export default function ParentNutritionScreen() {
   const { palette, isBengali, speak } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
   const [sosOpen, setSosOpen] = useState(false);
 
   return (
@@ -58,7 +60,7 @@ export default function ParentNutritionScreen() {
         onPressSos={() => setSosOpen(true)}
         subtitle={isBengali ? "পুষ্টি ও রেসিপি" : "Recipes"}
       />
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: tabBottomPad }]}>
         <ShongiText size={26} weight="800">
           {isBengali ? "বয়স্ক-বান্ধব দেশি খাবার" : "Senior-Friendly Bengali Recipes"}
         </ShongiText>

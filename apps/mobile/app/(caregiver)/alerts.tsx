@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import {
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Switch,
   View,
@@ -19,10 +18,15 @@ import {
   SlidingSegmentTrack,
 } from "@/components/ShongiUI";
 import { SHONGI_SPACING } from "@/theme/tokens";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
 
 export default function CaregiverAlertsScreen() {
   const { profile, caregiverData, refreshData } = useAuth();
   const { palette, prefs, isBengali } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
   const [refreshing, setRefreshing] = useState(false);
   const [preset, setPreset] = useState<NotificationPreset>("balanced");
   const [quietHours, setQuietHours] = useState(true);
@@ -93,8 +97,9 @@ export default function CaregiverAlertsScreen() {
         subtitle={isBengali ? "সতর্কতা ও নোটিফিকেশন" : "Alerts & Notifications"}
       />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -199,7 +204,7 @@ export default function CaregiverAlertsScreen() {
             </ShongiCard>
           ))
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </View>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { StyleSheet, TextInput, View } from "react-native";
 import { useAuth } from "@/lib/AuthProvider";
 import { shongiApi } from "@/lib/api-client";
 import { useA11yTheme } from "@/theme/A11yThemeProvider";
@@ -11,6 +11,10 @@ import {
   ShongiText,
 } from "@/components/ShongiUI";
 import { SosSheet } from "@/components/SosSheet";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 
 function getBazarGuardWarning(name: string): { en: string; bn: string } | null {
@@ -33,6 +37,7 @@ function getBazarGuardWarning(name: string): { en: string; bn: string } | null {
 export default function ParentBazarScreen() {
   const { guardianData, refreshData } = useAuth();
   const { palette, isBengali } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
   const [sosOpen, setSosOpen] = useState(false);
   const [name, setName] = useState("");
   const [qty, setQty] = useState("1 kg");
@@ -89,7 +94,10 @@ export default function ParentBazarScreen() {
         onPressSos={() => setSosOpen(true)}
         subtitle={isBengali ? "সঙ্গী বাজার" : "Shongi Bazar"}
       />
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <KeyboardAwareScrollView
+        contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
+      >
         <ShongiText size={26} weight="800">
           {isBengali ? "সঙ্গী বাজার তালিকা" : "Shongi Bazar List"}
         </ShongiText>
@@ -168,7 +176,7 @@ export default function ParentBazarScreen() {
             );
           })
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
       <SosSheet visible={sosOpen} onClose={() => setSosOpen(false)} />
     </View>
   );

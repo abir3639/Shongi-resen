@@ -1,9 +1,6 @@
 import React, { useState } from "react";
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -20,6 +17,7 @@ import {
   ShongiText,
 } from "@/components/ShongiUI";
 import { ServerConfigModal } from "@/components/ServerConfigModal";
+import { KeyboardAwareScrollView } from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 import {
   getApiBaseUrl,
@@ -102,17 +100,13 @@ export default function SignInScreen() {
   };
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.screen, { backgroundColor: palette.bg }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
+    <View style={[styles.screen, { backgroundColor: palette.bg }]}>
       <ShongiHeader />
-      <ScrollView
+      <KeyboardAwareScrollView
         contentContainerStyle={[
           styles.content,
           { paddingBottom: Math.max(insets.bottom, 24) + 20 },
         ]}
-        keyboardShouldPersistTaps="handled"
       >
         <Pressable
           onPress={() => router.back()}
@@ -315,7 +309,7 @@ export default function SignInScreen() {
             </ShongiText>
           </Pressable>
         ) : null}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       <ServerConfigModal
         visible={serverModalOpen}
@@ -326,7 +320,7 @@ export default function SignInScreen() {
           setIsNetworkFailure(false);
         }}
       />
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

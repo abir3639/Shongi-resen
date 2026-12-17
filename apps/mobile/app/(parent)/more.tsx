@@ -6,11 +6,13 @@ import { getMobileCopy } from "@shongi/shared";
 import { useA11yTheme } from "@/theme/A11yThemeProvider";
 import { ShongiHeader, ShongiText } from "@/components/ShongiUI";
 import { SosSheet } from "@/components/SosSheet";
+import { useTabBarScrollPadding } from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 
 export default function ParentMoreScreen() {
   const router = useRouter();
   const { palette, prefs, isBengali } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
   const copy = getMobileCopy(prefs.language);
   const [sosOpen, setSosOpen] = useState(false);
 
@@ -73,7 +75,7 @@ export default function ParentMoreScreen() {
         onPressSos={() => setSosOpen(true)}
         subtitle={copy.parentTabs.more}
       />
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: tabBottomPad }]}>
         <ShongiText size={26} weight="800">
           {isBengali ? "আরও সুবিধা" : "More"}
         </ShongiText>

@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, TextInput, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "@/lib/AuthProvider";
@@ -12,6 +12,7 @@ import {
   SlidingSegmentTrack,
 } from "@/components/ShongiUI";
 import { ServerConfigModal } from "@/components/ServerConfigModal";
+import { KeyboardAwareScrollView } from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 import {
   getApiBaseUrl,
@@ -109,9 +110,9 @@ export default function SignUpScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: palette.bg }]}>
       <ShongiHeader />
-      <ScrollView
+      <KeyboardAwareScrollView
         contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
+        baseBottomPadding={40}
       >
         <ShongiText size={26} weight="800">
           {isBengali ? "নতুন সঙ্গী অ্যাকাউন্ট" : "Create your Shongi account"}
@@ -274,7 +275,7 @@ export default function SignUpScreen() {
             </ShongiText>
           </Pressable>
         ) : null}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       <ServerConfigModal
         visible={serverModalOpen}

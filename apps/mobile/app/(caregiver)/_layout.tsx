@@ -30,6 +30,7 @@ export default function CaregiverTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: palette.orange,
         tabBarInactiveTintColor: palette.inkSecondary,
         tabBarStyle: {
@@ -43,7 +44,9 @@ export default function CaregiverTabsLayout() {
         tabBarLabelStyle: {
           fontSize: 12,
           fontWeight: "700",
+          includeFontPadding: true,
         },
+        tabBarAllowFontScaling: false,
       }}
     >
       <Tabs.Screen

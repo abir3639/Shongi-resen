@@ -3,7 +3,6 @@ import {
   Linking,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -36,6 +35,10 @@ import {
   SlidingSegmentTrack,
 } from "@/components/ShongiUI";
 import { SyncBanner } from "@/components/SyncBanner";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 
 export default function CaregiverOverviewScreen() {
@@ -52,6 +55,7 @@ export default function CaregiverOverviewScreen() {
     flushOfflineQueue,
   } = useAuth();
   const { palette, prefs, isBengali } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
 
   const [selectedParentId, setSelectedParentId] = useState<string>("all");
   const [refreshing, setRefreshing] = useState(false);
@@ -210,8 +214,9 @@ export default function CaregiverOverviewScreen() {
         }
       />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -651,7 +656,7 @@ export default function CaregiverOverviewScreen() {
             ))}
           </View>
         ) : null}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* Ask Parent to Review Correction Note Sheet */}
       <BottomSheetModal

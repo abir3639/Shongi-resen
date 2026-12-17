@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
+import { StyleSheet, Switch, TextInput, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useAuth } from "@/lib/AuthProvider";
 import { shongiApi } from "@/lib/api-client";
@@ -12,6 +12,10 @@ import {
   SlidingSegmentTrack,
 } from "@/components/ShongiUI";
 import { SosSheet } from "@/components/SosSheet";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 import type { AuthProfile } from "@shongi/shared";
 
@@ -29,6 +33,7 @@ export default function ParentProfileScreen() {
     setReducedMotionOverride,
     setReadAloudEnabled,
   } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
 
   const [sosOpen, setSosOpen] = useState(false);
   const [displayName, setDisplayName] = useState(profile?.displayName || "");
@@ -90,7 +95,10 @@ export default function ParentProfileScreen() {
         subtitle={isBengali ? "প্রোফাইল ও স্বাচ্ছন্দ্য" : "Profile & Comfort"}
       />
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <KeyboardAwareScrollView
+        contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
+      >
         <ShongiText size={26} weight="800">
           {isBengali ? "প্রোফাইল ও স্বাচ্ছন্দ্য" : "Profile & Comfort"}
         </ShongiText>
@@ -217,7 +225,7 @@ export default function ParentProfileScreen() {
           variant="danger"
           icon="log-out-outline"
         />
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       <SosSheet visible={sosOpen} onClose={() => setSosOpen(false)} />
     </View>

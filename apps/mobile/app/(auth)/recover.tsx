@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { StyleSheet, TextInput, View } from "react-native";
 import { useRouter } from "expo-router";
 import { shongiApi } from "@/lib/api-client";
 import { useA11yTheme } from "@/theme/A11yThemeProvider";
@@ -9,6 +9,7 @@ import {
   ShongiHeader,
   ShongiText,
 } from "@/components/ShongiUI";
+import { KeyboardAwareScrollView } from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 
 export default function RecoverScreen() {
@@ -71,7 +72,7 @@ export default function RecoverScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: palette.bg }]}>
       <ShongiHeader />
-      <ScrollView contentContainerStyle={styles.content}>
+      <KeyboardAwareScrollView contentContainerStyle={styles.content} baseBottomPadding={36}>
         <ShongiText size={26} weight="800">
           {isBengali ? "পাসওয়ার্ড পুনরুদ্ধার" : "Recover your account"}
         </ShongiText>
@@ -136,7 +137,7 @@ export default function RecoverScreen() {
           onPress={() => router.replace("/(auth)/sign-in" as never)}
           variant="ghost"
         />
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </View>
   );
 }

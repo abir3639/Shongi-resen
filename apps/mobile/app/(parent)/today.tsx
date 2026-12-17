@@ -1,28 +1,25 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
-import {
-  Linking,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  View,
-} from "react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import * as Crypto from "expo-crypto";
 import * as Haptics from "expo-haptics";
-import { Ionicons } from "@expo/vector-icons";
+import * as Speech from "expo-speech";
 import { useRouter } from "expo-router";
 import {
   deriveDoseState,
   formatDateInTimezone,
-  formatTimeInTimezone,
   getGreetingPeriod,
+  getLocalDateInTimezone,
   getMobileCopy,
   toBanglaDigits,
   type DoseOccurrence,
+  type MealAdequacy,
+  type MealSlot,
+  type TodayHubPayload,
 } from "@shongi/shared";
 import { useAuth } from "@/lib/AuthProvider";
 import { shongiApi, ShongiApiError } from "@/lib/api-client";
 import { enqueueOfflineAction } from "@/lib/encrypted-offline-store";
+import { mobileRealtime } from "@/lib/realtime-mobile";
 import { useA11yTheme } from "@/theme/A11yThemeProvider";
 import {
   ShongiBadge,
@@ -31,24 +28,30 @@ import {
   ShongiHeader,
   ShongiText,
 } from "@/components/ShongiUI";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
 import { SyncBanner } from "@/components/SyncBanner";
 import { SosSheet } from "@/components/SosSheet";
-import { TodayEmotionalPanel } from "@/components/TodayEmotionalPanel";
-import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
-
-type DoseActionFeedback =
-  | { state: "idle" }
-  | { state: "saving"; doseId: string; label: string }
-  | { state: "saved"; doseId: string; label: string }
-  | { state: "corrected"; doseId: string; label: string }
-  | { state: "queued"; doseId: string; label: string }
-  | {
-      state: "failed";
-      doseId: string;
-      action: "take" | "skip" | "snooze" | "undo";
-      idempotencyKey: string;
-      message: string;
-    };
+import { NativeTodayGreeting } from "@/components/today/NativeTodayGreeting";
+import {
+  NativePriorityDoseCard,
+  NativeYourDayCard,
+  type DoseActionReceipt,
+  type EnrichedDose,
+} from "@/components/today/NativeYourDaySection";
+import { NativeFamilyMomentsCard } from "@/components/today/NativeFamilyMomentsCard";
+import {
+  NativeCompanionCard,
+  NativeDailyFunCard,
+  NativeFamilyCircleStrip,
+  NativeFamilyGardenCard,
+  NativeMoodCheckInCard,
+  NativeSharingFooterCard,
+  NativeTodaysMemoryCard,
+} from "@/components/today/NativeTodayCommunitySections";
+import { SHONGI_SPACING } from "@/theme/tokens";
 
 export default function ParentTodayScreen() {
   const router = useRouter();
@@ -64,18 +67,27 @@ export default function ParentTodayScreen() {
   } = useAuth();
   const { palette, prefs, isBengali, speak, reducedMotion } = useA11yTheme();
   const copy = getMobileCopy(prefs.language);
+  const tabBottomPad = useTabBarScrollPadding();
 
   const [refreshing, setRefreshing] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
+  const [hub, setHub] = useState<TodayHubPayload | null>(null);
+  const [hubError, setHubError] = useState("");
+  const [composeLoveForUserId, setComposeLoveForUserId] = useState<string | null>(
+    null
+  );
+
   const [inFlightDoseId, setInFlightDoseId] = useState<string | null>(null);
-  const [doseFeedback, setDoseFeedback] = useState<DoseActionFeedback>({
-    state: "idle",
-  });
+  const [doseReceipt, setDoseReceipt] = useState<DoseActionReceipt | null>(null);
   const [checkInBusy, setCheckInBusy] = useState(false);
   const [checkInMessage, setCheckInMessage] = useState("");
+  const [nudgeBusyId, setNudgeBusyId] = useState<string | null>(null);
+  const [speaking, setSpeaking] = useState(false);
   const lastIdempotencyKeyRef = useRef<Map<string, string>>(new Map());
 
   const tz = profile?.timezone || "Asia/Dhaka";
+  const localDate =
+    guardianData?.localDate || getLocalDateInTimezone(new Date(), tz);
   const greetingPeriod = getGreetingPeriod(new Date(), tz);
   const greetingText =
     greetingPeriod === "morning"
@@ -89,7 +101,7 @@ export default function ParentTodayScreen() {
   const formattedDate = formatDateInTimezone(new Date(), tz, prefs.language);
   const doses = useMemo(() => guardianData?.doses ?? [], [guardianData?.doses]);
 
-  const enrichedDoses = useMemo(() => {
+  const enrichedDoses = useMemo<EnrichedDose[]>(() => {
     const nowMs = Date.now();
     return doses.map((d) => ({
       ...d,
@@ -97,28 +109,85 @@ export default function ParentTodayScreen() {
     }));
   }, [doses]);
 
-  const priorityDose = useMemo(() => {
-    const overdue = enrichedDoses.find((d) => d.computedState === "overdue");
-    if (overdue) return overdue;
-    const upcoming = enrichedDoses.find(
-      (d) => d.computedState === "upcoming" || d.computedState === "snoozed"
+  /**
+   * Exact website parity (GuardianTodayView.tsx lines 218-230):
+   * Select overdue -> upcoming -> snoozed ONLY. Never treat an already taken
+   * or skipped dose as a due hero. Promote above Family Moments ONLY when
+   * overdue or upcoming.
+   */
+  const dueOrSnoozedDose = useMemo<EnrichedDose | null>(() => {
+    return (
+      enrichedDoses.find((d) => d.computedState === "overdue") ??
+      enrichedDoses.find((d) => d.computedState === "upcoming") ??
+      enrichedDoses.find((d) => d.computedState === "snoozed") ??
+      null
     );
-    if (upcoming) return upcoming;
-    return enrichedDoses[0] ?? null;
   }, [enrichedDoses]);
 
-  const takenCount = enrichedDoses.filter((d) => d.status === "taken").length;
-  const totalCount = enrichedDoses.length;
+  const prioritizeDueDoseAboveMoments = Boolean(
+    dueOrSnoozedDose &&
+      (dueOrSnoozedDose.computedState === "overdue" ||
+        dueOrSnoozedDose.computedState === "upcoming")
+  );
+
+  const openNudge = useMemo(
+    () => (guardianData?.nudges ?? []).find((n) => !n.respondedAtUtc) ?? null,
+    [guardianData?.nudges]
+  );
+
+  const refreshHub = useCallback(async () => {
+    if (!profile?.id) return;
+    try {
+      const data = await shongiApi<TodayHubPayload>("/api/today/hub");
+      if (data) {
+        setHub(data);
+        setHubError("");
+      }
+    } catch {
+      setHubError(
+        isBengali
+          ? "পারিবারিক আপডেট লোড করা যায়নি। পুনরায় চেষ্টা করুন।"
+          : "Could not load today's family updates. Tap Retry."
+      );
+    }
+  }, [isBengali, profile?.id]);
+
+  // Non-blocking hub hydration so medicine confirmations remain immediately interactive
+  useEffect(() => {
+    if (!profile?.id) return;
+    const timer = setTimeout(() => {
+      void refreshHub();
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [profile?.id, refreshHub]);
+
+  // Subscribe to realtime updates for moments, garden, mood, and memories
+  useEffect(() => {
+    if (!profile?.id) return;
+    return mobileRealtime.subscribe((evt) => {
+      if (
+        evt.type === "moment_created" ||
+        evt.type === "moment_updated" ||
+        evt.type === "garden_updated" ||
+        evt.type === "memory_created" ||
+        evt.type === "mood_shared" ||
+        evt.type === "pool_membership_changed" ||
+        evt.type === "grant_updated"
+      ) {
+        void refreshHub();
+      }
+    });
+  }, [profile?.id, refreshHub]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
       await flushOfflineQueue();
-      await refreshData({ silent: true });
+      await Promise.all([refreshData({ silent: true }), refreshHub()]);
     } finally {
       setRefreshing(false);
     }
-  }, [flushOfflineQueue, refreshData]);
+  }, [flushOfflineQueue, refreshData, refreshHub]);
 
   const runDoseAction = useCallback(
     async (
@@ -127,7 +196,7 @@ export default function ParentTodayScreen() {
       existingKey?: string
     ) => {
       if (!profile) return;
-      if (inFlightDoseId === dose.id) return; // Repeat-tap lock
+      if (inFlightDoseId === dose.id) return;
 
       const mapKey = `${dose.id}:${action}`;
       const idempotencyKey =
@@ -137,10 +206,15 @@ export default function ParentTodayScreen() {
       lastIdempotencyKeyRef.current.set(mapKey, idempotencyKey);
 
       setInFlightDoseId(dose.id);
-      setDoseFeedback({
+      setDoseReceipt({
         state: "saving",
         doseId: dose.id,
-        label: isBengali ? "সংরক্ষণ করা হচ্ছে..." : "Saving...",
+        medicineName: dose.labelSnapshot,
+        action,
+        idempotencyKey,
+        label: isBengali
+          ? `${dose.labelSnapshot} সংরক্ষণ করা হচ্ছে...`
+          : `Saving ${dose.labelSnapshot}...`,
       });
 
       const body: Record<string, unknown> = {
@@ -151,7 +225,7 @@ export default function ParentTodayScreen() {
       };
 
       try {
-        await shongiApi<{ occurrence: DoseOccurrence }>(
+        const res = await shongiApi<{ occurrence?: DoseOccurrence }>(
           `/api/guardian/doses/${dose.id}/action`,
           {
             method: "POST",
@@ -161,42 +235,68 @@ export default function ParentTodayScreen() {
         );
         lastIdempotencyKeyRef.current.delete(mapKey);
         await refreshData({ silent: true });
+        if (action === "take") {
+          void shongiApi("/api/today/garden", {
+            method: "POST",
+            body: {
+              eventKind: "medicine_confirmed",
+              labelEn: `${dose.labelSnapshot} confirmed`,
+              labelBn: `${dose.labelSnapshot} খাওয়া হয়েছে`,
+              dedupeSuffix: dose.id,
+            },
+          })
+            .then(() => refreshHub())
+            .catch(() => undefined);
+        }
         if (!reducedMotion) {
           Haptics.notificationAsync(
             Haptics.NotificationFeedbackType.Success
           ).catch(() => undefined);
         }
+        const nowIso = res?.occurrence?.confirmedAtUtc || new Date().toISOString();
         if (action === "undo") {
-          setDoseFeedback({
+          setDoseReceipt({
             state: "corrected",
             doseId: dose.id,
+            medicineName: dose.labelSnapshot,
+            action,
             label: isBengali
               ? `${dose.labelSnapshot} পূর্বাবস্থায় ফেরানো হয়েছে।`
-              : `${dose.labelSnapshot} restored to pending.`,
+              : `${dose.labelSnapshot} restored to scheduled.`,
+            timestampUtc: nowIso,
           });
         } else if (action === "take") {
-          setDoseFeedback({
+          setDoseReceipt({
             state: "saved",
             doseId: dose.id,
+            medicineName: dose.labelSnapshot,
+            action,
             label: isBengali
               ? `${dose.labelSnapshot} খাওয়া সংরক্ষিত হয়েছে।`
-              : `${dose.labelSnapshot} marked taken and saved.`,
+              : `${dose.labelSnapshot} confirmed.`,
+            timestampUtc: nowIso,
           });
         } else if (action === "snooze") {
-          setDoseFeedback({
+          setDoseReceipt({
             state: "saved",
             doseId: dose.id,
+            medicineName: dose.labelSnapshot,
+            action,
             label: isBengali
-              ? "৩০ মিনিট পরে আবার মনে করিয়ে দেওয়া হবে।"
-              : "We will remind you again in 30 minutes.",
+              ? `${dose.labelSnapshot} — ৩০ মিনিট পরে মনে করানো হবে।`
+              : `${dose.labelSnapshot} snoozed for 30 minutes.`,
+            timestampUtc: nowIso,
           });
         } else {
-          setDoseFeedback({
+          setDoseReceipt({
             state: "saved",
             doseId: dose.id,
+            medicineName: dose.labelSnapshot,
+            action,
             label: isBengali
               ? `${dose.labelSnapshot} বাদ দেওয়া হয়েছে।`
               : `${dose.labelSnapshot} marked skipped.`,
+            timestampUtc: nowIso,
           });
         }
       } catch (err) {
@@ -212,20 +312,24 @@ export default function ParentTodayScreen() {
             idempotencyKey,
           });
           await refreshData({ silent: true });
-          setDoseFeedback({
+          setDoseReceipt({
             state: "queued",
             doseId: dose.id,
-            label: isBengali
-              ? "ইন্টারনেট নেই — কাজটি সংরক্ষিত আছে, সংযোগ ফিরলেই সিঙ্ক হবে।"
-              : "Queued offline — will sync automatically when online.",
-          });
-        } else {
-          setDoseFeedback({
-            state: "failed",
-            doseId: dose.id,
+            medicineName: dose.labelSnapshot,
             action,
             idempotencyKey,
-            message:
+            label: isBengali
+              ? `${dose.labelSnapshot} অফলাইনে সংরক্ষিত আছে — সংযোগ ফিরলে সিঙ্ক হবে।`
+              : `${dose.labelSnapshot} queued offline — will sync when online.`,
+          });
+        } else {
+          setDoseReceipt({
+            state: "failed",
+            doseId: dose.id,
+            medicineName: dose.labelSnapshot,
+            action,
+            idempotencyKey,
+            label:
               err instanceof Error
                 ? err.message
                 : isBengali
@@ -237,7 +341,15 @@ export default function ParentTodayScreen() {
         setInFlightDoseId(null);
       }
     },
-    [inFlightDoseId, isBengali, isOnline, profile, reducedMotion, refreshData]
+    [
+      inFlightDoseId,
+      isBengali,
+      isOnline,
+      profile,
+      reducedMotion,
+      refreshData,
+      refreshHub,
+    ]
   );
 
   const handleImOkayCheckIn = async () => {
@@ -256,6 +368,16 @@ export default function ParentTodayScreen() {
         },
       });
       await refreshData({ silent: true });
+      void shongiApi("/api/today/garden", {
+        method: "POST",
+        body: {
+          eventKind: "check_in",
+          labelEn: "Daily reassurance check-in",
+          labelBn: "দৈনিক ভালো থাকার খোঁজ",
+        },
+      })
+        .then(() => refreshHub())
+        .catch(() => undefined);
       setCheckInMessage(
         isBengali
           ? "আপনার খোঁজ পরিবারকে জানানো হয়েছে।"
@@ -290,17 +412,72 @@ export default function ParentTodayScreen() {
   };
 
   const handleReadMyDay = () => {
+    if (speaking) {
+      Speech.stop();
+      setSpeaking(false);
+      return;
+    }
     const name = profile?.displayName || "";
+    const takenCount = enrichedDoses.filter((d) => d.status === "taken").length;
+    const totalCount = enrichedDoses.length;
     const summary = isBengali
-      ? `${greetingText} ${name}। আজ ${formattedDate}। আপনার আজ মোট ${toBanglaDigits(totalCount)}টি ওষুধের মধ্যে ${toBanglaDigits(takenCount)}টি খাওয়া হয়েছে। ${priorityDose ? `পরবর্তী ওষুধ ${priorityDose.labelSnapshot}, সময় ${toBanglaDigits(priorityDose.scheduledTime)}।` : "আজকের কোনো বাকি ওষুধ নেই।"}`
-      : `${greetingText}, ${name}. Today is ${formattedDate}. You have confirmed ${takenCount} of ${totalCount} scheduled medicines. ${priorityDose ? `Next is ${priorityDose.labelSnapshot} at ${priorityDose.scheduledTime}.` : "No medicines are pending right now."}`;
+      ? `${greetingText} ${name}। আজ ${formattedDate}। আপনার আজ মোট ${toBanglaDigits(totalCount)}টি ওষুধের মধ্যে ${toBanglaDigits(takenCount)}টি খাওয়া হয়েছে। ${dueOrSnoozedDose ? `পরবর্তী ওষুধ ${dueOrSnoozedDose.labelSnapshot}, সময় ${toBanglaDigits(dueOrSnoozedDose.scheduledTime)}।` : "আজকের কোনো বাকি ওষুধ নেই।"}`
+      : `${greetingText}, ${name}. Today is ${formattedDate}. You have confirmed ${takenCount} of ${totalCount} scheduled medicines. ${dueOrSnoozedDose ? `Next is ${dueOrSnoozedDose.labelSnapshot} at ${dueOrSnoozedDose.scheduledTime}.` : "No medicines are pending right now."}`;
+    setSpeaking(true);
     speak(summary, prefs.language);
+    setTimeout(() => setSpeaking(false), 6000);
   };
 
-  const primaryFamilyContact =
-    guardianData?.emergencyContacts?.find((c) => c.isPrimary) ||
-    guardianData?.emergencyContacts?.[0] ||
-    null;
+  const handleLogMeal = async (input: {
+    mealSlot: MealSlot;
+    adequacy: MealAdequacy;
+    foodNote?: string;
+  }) => {
+    if (!profile) return;
+    try {
+      await shongiApi("/api/guardian/meals", { method: "POST", body: input });
+      await refreshData({ silent: true });
+    } catch (err) {
+      if (!isOnline || (err instanceof ShongiApiError && err.isNetworkError)) {
+        await enqueueOfflineAction({
+          accountId: profile.id,
+          kind: "meal_log",
+          endpoint: "/api/guardian/meals",
+          body: input,
+          idempotencyKey: Crypto.randomUUID(),
+        });
+        return;
+      }
+      throw err;
+    }
+  };
+
+  const handleRespondToNudge = async (
+    nudgeId: string,
+    responseKey: string,
+    responseNote: string
+  ) => {
+    setNudgeBusyId(nudgeId);
+    try {
+      await shongiApi(`/api/guardian/nudges/${nudgeId}/respond`, {
+        method: "POST",
+        body: { responseKey, responseNote },
+      });
+      await refreshData({ silent: true });
+    } finally {
+      setNudgeBusyId(null);
+    }
+  };
+
+  const handleSaveTodayPreferences = async (
+    patch: Record<string, unknown>
+  ) => {
+    await shongiApi("/api/today/preferences", {
+      method: "PATCH",
+      body: patch,
+    });
+    await refreshHub();
+  };
 
   return (
     <View style={[styles.screen, { backgroundColor: palette.bg }]}>
@@ -310,8 +487,9 @@ export default function ParentTodayScreen() {
         subtitle={formattedDate}
       />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -329,7 +507,7 @@ export default function ParentTodayScreen() {
           onSyncNow={onRefresh}
         />
 
-        {/* Active SOS status bar if Guardian currently has an active SOS */}
+        {/* Active SOS banner ONLY when an emergency incident is currently active */}
         {guardianData?.activeSos ? (
           <Pressable onPress={() => setSosOpen(true)}>
             <ShongiCard tone="danger">
@@ -354,363 +532,158 @@ export default function ParentTodayScreen() {
           </Pressable>
         ) : null}
 
-        {/* Warm Greeting */}
-        <View style={styles.greetingBlock}>
-          <ShongiText size={28} weight="800">
-            {greetingText},{" "}
-            {profile?.displayName || (isBengali ? "আপনি" : "Friend")}
-          </ShongiText>
-          <View style={styles.greetingActions}>
-            <Pressable
-              testID="parent-read-my-day"
-              onPress={handleReadMyDay}
-              accessibilityRole="button"
-              style={[
-                styles.softChip,
-                {
-                  backgroundColor: palette.surfacePeachStrong,
-                  borderColor: palette.orangePeach,
-                },
-              ]}
-            >
-              <Ionicons
-                name="volume-high-outline"
-                size={18}
-                color={palette.orange}
-              />
-              <ShongiText size={14} weight="700" color={palette.orange}>
-                {isBengali ? "আমার দিনটি শোনাও" : "Read my day"}
-              </ShongiText>
-            </Pressable>
+        {/* 02. Personalized Atmospheric Greeting */}
+        <NativeTodayGreeting
+          displayName={profile?.displayName || ""}
+          period={greetingPeriod}
+          greetingText={greetingText}
+          formattedDate={formattedDate}
+          preferredCity={hub?.preferences?.preferredCity ?? ""}
+          cityLat={hub?.preferences?.cityLat ?? null}
+          cityLng={hub?.preferences?.cityLng ?? null}
+          onSaveCityPreference={handleSaveTodayPreferences}
+        />
 
-            <Pressable
-              testID="parent-im-okay-btn"
-              onPress={handleImOkayCheckIn}
-              disabled={checkInBusy}
-              accessibilityRole="button"
-              style={[
-                styles.softChip,
-                {
-                  backgroundColor: palette.confirmedGreenBg,
-                  borderColor: palette.confirmedGreenBorder,
-                },
-              ]}
-            >
-              <Ionicons
-                name="checkmark-circle-outline"
-                size={18}
-                color={palette.confirmedGreen}
-              />
-              <ShongiText size={14} weight="700" color={palette.confirmedGreen}>
-                {isBengali ? "আমি ভালো আছি" : "I'm okay"}
-              </ShongiText>
-            </Pressable>
-          </View>
-          {checkInMessage ? (
-            <ShongiText size={14} weight="600" color={palette.confirmedGreen}>
-              {checkInMessage}
-            </ShongiText>
-          ) : null}
-        </View>
+        {/* Conditional Due Medicine Priority Card — promoted directly under greeting ONLY when overdue or upcoming */}
+        {prioritizeDueDoseAboveMoments && dueOrSnoozedDose ? (
+          <NativePriorityDoseCard
+            dose={dueOrSnoozedDose}
+            inFlightDoseId={inFlightDoseId}
+            onDoseAction={(dose, action) => void runDoseAction(dose, action)}
+          />
+        ) : null}
 
-        {/* Priority Next Medicine Hero Card */}
-        {priorityDose ? (
-          <ShongiCard
-            tone={priorityDose.status === "taken" ? "confirmed" : "peach"}
-            style={styles.heroCard}
-          >
-            <View style={styles.rowBetween}>
-              <ShongiBadge
-                label={
-                  priorityDose.status === "taken"
-                    ? isBengali
-                      ? "খাওয়া হয়েছে"
-                      : "Confirmed"
-                    : priorityDose.status === "skipped"
-                      ? isBengali
-                        ? "বাদ দেওয়া হয়েছে"
-                        : "Skipped"
-                      : priorityDose.computedState === "overdue"
-                        ? isBengali
-                          ? "এখনই সময়"
-                          : "Due now"
-                        : isBengali
-                          ? "পরবর্তী ওষুধ"
-                          : "Up next"
-                }
-                tone={
-                  priorityDose.status === "taken"
-                    ? "confirmed"
-                    : priorityDose.computedState === "overdue"
-                      ? "pending"
-                      : "orange"
-                }
-              />
-              <ShongiText size={16} weight="800" color={palette.ink}>
-                {isBengali
-                  ? toBanglaDigits(priorityDose.scheduledTime)
-                  : priorityDose.scheduledTime}
-              </ShongiText>
-            </View>
-
-            <ShongiText size={24} weight="800" color={palette.ink}>
-              {priorityDose.labelSnapshot}
-            </ShongiText>
-            <ShongiText size={16} color={palette.inkSecondary}>
-              {[
-                priorityDose.dosageSnapshot,
-                priorityDose.genericNameSnapshot,
-                priorityDose.instructionsSnapshot,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </ShongiText>
-
-            {priorityDose.status === "taken" && priorityDose.confirmedAtUtc ? (
-              <ShongiText size={14} weight="700" color={palette.confirmedGreen}>
-                {isBengali ? "সংরক্ষিত সময়: " : "Confirmed at "}
-                {formatTimeInTimezone(
-                  priorityDose.confirmedAtUtc,
-                  tz,
-                  prefs.language
-                )}
-              </ShongiText>
-            ) : null}
-
-            {priorityDose.status === "scheduled" ? (
-              <View style={{ gap: 10, marginTop: 6 }}>
-                <ShongiButton
-                  testID="hero-dose-take-btn"
-                  label={copy.guardian.tookIt}
-                  onPress={() => runDoseAction(priorityDose, "take")}
-                  loading={inFlightDoseId === priorityDose.id}
-                  disabled={inFlightDoseId !== null}
-                  variant="primary"
-                  size="hero"
-                  icon="checkmark-circle"
-                />
-                <View style={{ flexDirection: "row", gap: 10 }}>
-                  <ShongiButton
-                    testID="hero-dose-snooze-btn"
-                    label={copy.guardian.remindLater}
-                    onPress={() => runDoseAction(priorityDose, "snooze")}
-                    disabled={inFlightDoseId !== null}
-                    variant="secondary"
-                    size="md"
-                    style={{ flex: 1 }}
-                  />
-                  <ShongiButton
-                    testID="hero-dose-skip-btn"
-                    label={copy.guardian.skipDose}
-                    onPress={() => runDoseAction(priorityDose, "skip")}
-                    disabled={inFlightDoseId !== null}
-                    variant="ghost"
-                    size="md"
-                    style={{ flex: 1 }}
-                  />
-                </View>
-              </View>
-            ) : (
-              <ShongiButton
-                testID="hero-dose-undo-btn"
-                label={copy.common.undo}
-                onPress={() => runDoseAction(priorityDose, "undo")}
-                loading={inFlightDoseId === priorityDose.id}
-                disabled={inFlightDoseId !== null}
-                variant="secondary"
-                size="lg"
-                icon="arrow-undo-outline"
-              />
-            )}
-          </ShongiCard>
-        ) : (
+        {/* Active Caregiver Gentle Nudge Response Card */}
+        {openNudge ? (
           <ShongiCard tone="peach">
-            <ShongiText size={20} weight="800">
-              {isBengali
-                ? "আজকের কোনো ওষুধ নির্ধারিত নেই"
-                : "No scheduled medicines today"}
-            </ShongiText>
-            <ShongiText size={15} color={palette.inkSecondary}>
-              {isBengali
-                ? "প্রেসক্রিপশন স্ক্যান করে বা নতুন ওষুধ যোগ করে সহজেই রিমাইন্ডার চালু করুন।"
-                : "Scan a prescription with Osudh Chokh or add a medicine schedule anytime."}
-            </ShongiText>
-            <ShongiButton
-              label={isBengali ? "ওষুধ যোগ করুন" : "Open Medicines"}
-              onPress={() => router.push("/(parent)/medicines" as never)}
-              variant="primary"
-              size="lg"
-              icon="medkit-outline"
-            />
-          </ShongiCard>
-        )}
-
-        {/* Explicit Action Feedback Banner */}
-        {doseFeedback.state !== "idle" ? (
-          <ShongiCard
-            tone={
-              doseFeedback.state === "failed"
-                ? "danger"
-                : doseFeedback.state === "queued"
-                  ? "peach"
-                  : doseFeedback.state === "saving"
-                    ? "muted"
-                    : "confirmed"
-            }
-          >
-            <ShongiText
-              testID="dose-feedback-text"
-              size={15}
-              weight="700"
-              color={
-                doseFeedback.state === "failed"
-                  ? palette.sosRed
-                  : doseFeedback.state === "queued"
-                    ? palette.orange
-                    : doseFeedback.state === "saving"
-                      ? palette.inkSecondary
-                      : palette.confirmedGreen
+            <ShongiBadge
+              label={
+                isBengali
+                  ? `${openNudge.senderName}-এর কোমল বার্তা`
+                  : `Gentle note from ${openNudge.senderName}`
               }
-            >
-              {doseFeedback.state === "failed"
-                ? doseFeedback.message
-                : doseFeedback.label}
+              tone="orange"
+            />
+            <ShongiText size={16} weight="700">
+              {isBengali ? openNudge.messageBn : openNudge.messageEn}
             </ShongiText>
-            {doseFeedback.state === "failed" ? (
-              <ShongiButton
-                testID="dose-retry-btn"
-                label={isBengali ? "আবার চেষ্টা করুন" : "Retry"}
-                onPress={() => {
-                  const target = doses.find(
-                    (d) => d.id === doseFeedback.doseId
-                  );
-                  if (target) {
-                    runDoseAction(
-                      target,
-                      doseFeedback.action,
-                      doseFeedback.idempotencyKey
-                    );
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {(
+                [
+                  ["im_okay", "ভালো আছি", "I'm okay"],
+                  ["took_medicine", "ওষুধ খেয়েছি", "Took medicine"],
+                  ["talk_later", "পরে কথা বলব", "Call later"],
+                ] as const
+              ).map(([key, bn, en]) => (
+                <ShongiButton
+                  key={key}
+                  label={isBengali ? bn : en}
+                  onPress={() =>
+                    void handleRespondToNudge(
+                      openNudge.id,
+                      key,
+                      isBengali ? bn : en
+                    )
                   }
-                }}
-                variant="primary"
-              />
-            ) : null}
+                  loading={nudgeBusyId === openNudge.id}
+                  variant={key === "im_okay" ? "primary" : "secondary"}
+                />
+              ))}
+            </View>
           </ShongiCard>
         ) : null}
 
-        {/* Full Chronological Day Medicine List */}
-        {enrichedDoses.length > 0 ? (
-          <View style={{ gap: 10 }}>
+        {/* Non-blocking Hub Retry Strip */}
+        {hubError ? (
+          <ShongiCard tone="muted">
             <View style={styles.rowBetween}>
-              <ShongiText size={19} weight="800">
-                {isBengali ? "আজকের ওষুধের তালিকা" : "Today's medicines"}
+              <ShongiText size={13} color={palette.inkSecondary} style={{ flex: 1 }}>
+                {hubError}
               </ShongiText>
-              <ShongiBadge
-                label={
-                  isBengali
-                    ? `${toBanglaDigits(takenCount)}/${toBanglaDigits(totalCount)} সম্পন্ন`
-                    : `${takenCount} of ${totalCount} confirmed`
-                }
-                tone="orange"
+              <ShongiButton
+                label={copy.common.retry}
+                onPress={() => void refreshHub()}
+                variant="secondary"
               />
             </View>
-
-            {enrichedDoses.map((dose) => (
-              <ShongiCard
-                key={dose.id}
-                tone={dose.status === "taken" ? "confirmed" : "white"}
-              >
-                <View style={styles.rowBetween}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <ShongiText size={17} weight="700">
-                      {dose.labelSnapshot}
-                    </ShongiText>
-                    <ShongiText size={14} color={palette.inkSecondary}>
-                      {isBengali
-                        ? toBanglaDigits(dose.scheduledTime)
-                        : dose.scheduledTime}{" "}
-                      · {dose.dosageSnapshot}
-                    </ShongiText>
-                  </View>
-                  {dose.status === "scheduled" ? (
-                    <ShongiButton
-                      testID={`dose-take-${dose.id}`}
-                      label={isBengali ? "খেয়েছি" : "Took it"}
-                      onPress={() => runDoseAction(dose, "take")}
-                      disabled={inFlightDoseId !== null}
-                      variant="primary"
-                    />
-                  ) : (
-                    <ShongiButton
-                      testID={`dose-undo-${dose.id}`}
-                      label={copy.common.undo}
-                      onPress={() => runDoseAction(dose, "undo")}
-                      disabled={inFlightDoseId !== null}
-                      variant="secondary"
-                    />
-                  )}
-                </View>
-              </ShongiCard>
-            ))}
-          </View>
+          </ShongiCard>
         ) : null}
 
-        {/* Lazy-loaded Family Moments, Mood & Living Family Garden */}
-        <TodayEmotionalPanel />
+        {/* 03. Family Moments — Signature Emotional Center */}
+        <NativeFamilyMomentsCard
+          currentUserId={profile?.id || ""}
+          hub={hub}
+          tz={tz}
+          onRefreshHub={refreshHub}
+          onConnectFamily={() => router.push("/(parent)/family" as never)}
+          externalComposeRecipientId={composeLoveForUserId}
+          onClearExternalCompose={() => setComposeLoveForUserId(null)}
+        />
 
-        {/* Quick Care Actions Row (Call Family, Family Moments, Adda) */}
-        <View style={styles.quickGrid}>
-          {primaryFamilyContact?.phone ? (
-            <Pressable
-              onPress={() =>
-                Linking.openURL(
-                  `tel:${primaryFamilyContact.phone.replace(/[^\d+]/g, "")}`
-                ).catch(() => undefined)
-              }
-              style={[
-                styles.quickTile,
-                { backgroundColor: palette.surface, borderColor: palette.border },
-              ]}
-            >
-              <Ionicons name="call-outline" size={24} color={palette.orange} />
-              <ShongiText size={15} weight="700">
-                {isBengali
-                  ? `${primaryFamilyContact.name}-কে কল`
-                  : `Call ${primaryFamilyContact.name}`}
-              </ShongiText>
-            </Pressable>
-          ) : null}
+        {/* 04. Your Day — Unified Chronological Medicine Plan, Reassurance & Meals */}
+        <NativeYourDayCard
+          doses={enrichedDoses}
+          dueOrSnoozedDose={dueOrSnoozedDose}
+          hidePriorityDoseHero={prioritizeDueDoseAboveMoments}
+          inFlightDoseId={inFlightDoseId}
+          receipt={doseReceipt}
+          meals={guardianData?.meals ?? []}
+          tz={tz}
+          checkInBusy={checkInBusy}
+          checkInMessage={checkInMessage}
+          speaking={speaking}
+          onDoseAction={(dose, action) => void runDoseAction(dose, action)}
+          onRetryFailedDose={(failed) => {
+            const target = doses.find((d) => d.id === failed.doseId);
+            if (target) {
+              void runDoseAction(target, failed.action, failed.idempotencyKey);
+            }
+          }}
+          onOpenMedicines={() => router.push("/(parent)/medicines" as never)}
+          onImOkay={() => void handleImOkayCheckIn()}
+          onReadMyDay={handleReadMyDay}
+          onLogMeal={handleLogMeal}
+        />
 
-          <Pressable
-            onPress={() => router.push("/(parent)/adda" as never)}
-            style={[
-              styles.quickTile,
-              {
-                backgroundColor: palette.surfacePeach,
-                borderColor: palette.orangePeach,
-              },
-            ]}
-          >
-            <Ionicons name="cafe-outline" size={24} color={palette.orange} />
-            <ShongiText size={15} weight="700">
-              {isBengali ? "বারান্দায় আড্ডা ও খেলা" : "Adda & Courtyard"}
-            </ShongiText>
-          </Pressable>
+        {/* 05. Daily Mood Check-In */}
+        <NativeMoodCheckInCard
+          userId={profile?.id || ""}
+          isOnline={isOnline}
+          hub={hub}
+          onRefreshHub={refreshHub}
+        />
 
-          <Pressable
-            onPress={() => router.push("/(parent)/family" as never)}
-            style={[
-              styles.quickTile,
-              { backgroundColor: palette.surface, borderColor: palette.border },
-            ]}
-          >
-            <Ionicons name="people-outline" size={24} color={palette.orange} />
-            <ShongiText size={15} weight="700">
-              {isBengali ? "পরিবার ও অনুমতি" : "Family & Sharing"}
-            </ShongiText>
-          </Pressable>
-        </View>
-      </ScrollView>
+        {/* 06. My Family Circle */}
+        <NativeFamilyCircleStrip
+          hub={hub}
+          emergencyContacts={guardianData?.emergencyContacts ?? []}
+          onAddFamily={() => router.push("/(parent)/family" as never)}
+          onSendLoveTo={(uid) => setComposeLoveForUserId(uid)}
+          onOpenLetters={() =>
+            router.push("/(parent)/adda?tab=letters" as never)
+          }
+        />
+
+        {/* 07. Living Family Garden */}
+        <NativeFamilyGardenCard garden={hub?.garden} />
+
+        {/* 08. Shongi AI Companion */}
+        <NativeCompanionCard />
+
+        {/* 09. Daily Fun */}
+        <NativeDailyFunCard localDate={localDate} onRefreshHub={refreshHub} />
+
+        {/* 10. Today's Memory */}
+        <NativeTodaysMemoryCard hub={hub} onRefreshHub={refreshHub} />
+
+        {/* 11. Sharing Transparency, Alerts & Voice Check-In */}
+        <NativeSharingFooterCard
+          grants={guardianData?.grants ?? []}
+          hub={hub}
+          onEditSharing={() => router.push("/(parent)/family" as never)}
+          onSavePreferences={handleSaveTodayPreferences}
+        />
+      </KeyboardAwareScrollView>
 
       <SosSheet visible={sosOpen} onClose={() => setSosOpen(false)} />
     </View>
@@ -721,51 +694,13 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   scroll: {
     paddingHorizontal: SHONGI_SPACING.lg,
-    paddingTop: SHONGI_SPACING.lg,
-    paddingBottom: 32,
+    paddingTop: SHONGI_SPACING.md,
     gap: SHONGI_SPACING.lg,
-  },
-  greetingBlock: {
-    gap: 10,
-  },
-  greetingActions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  softChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    minHeight: 46,
-    borderRadius: SHONGI_RADII.pill,
-    borderWidth: 1,
-  },
-  heroCard: {
-    padding: SHONGI_SPACING.xl,
-    gap: 10,
   },
   rowBetween: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
-  },
-  quickGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10,
-  },
-  quickTile: {
-    flexGrow: 1,
-    minWidth: "45%",
-    padding: SHONGI_SPACING.lg,
-    borderRadius: SHONGI_RADII.lg,
-    borderWidth: 1,
-    gap: 8,
-    minHeight: 84,
-    justifyContent: "center",
   },
 });

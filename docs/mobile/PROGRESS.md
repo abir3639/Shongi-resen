@@ -6,19 +6,16 @@ Updated: 2026-12-17
 
 ## Standalone Production Android APK Deliverable
 
-- **Artifact Path**: `apps/mobile/artifacts/shongi-v0.1.0.apk` (gitignored binary artifact ready for direct phone install)
+- **Artifact Path**: `apps/mobile/artifacts/shongi-v0.1.0.apk` (standalone release APK tracked directly on GitHub for one-click Android testing)
 - **App Name**: `Shongi`
 - **Package ID**: `com.shongi.app` (`EXPO_PUBLIC_SHONGI_ENV=production`)
 - **Connected Backend & Database**: `https://shongi-resen.vercel.app` (Supabase Auth + PostgreSQL, all 18 verified module groups / 51 tables live via `GET /api/health` -> `allTablesReady: true`)
 - **Version**: `0.1.0` (`versionCode: 1`, `minSdkVersion: 24`, `targetSdkVersion: 35`, `compileSdkVersion: 35`)
-- **Size**: `77,790,228 bytes` (`74.19 MB`)
-- **SHA-256**: `6E1DB6468BFE80848A6035C9C6C60BD4052B999B8FD6E05F460C9E855FA60ED5`
-- **Verified APK Internals (`aapt2 dump badging` & Zip Inspection)**:
-  - `package: name='com.shongi.app'`, `application-label:'Shongi'`
-  - `assets/app.config`: `"shongiEnv":"production"`, `https://shongi-resen.vercel.app`
-  - Standalone Hermes JS Bundle (`assets/index.android.bundle`, `2,650,300 bytes`): Verified contains `https://shongi-resen.vercel.app`, native Cyera opening stage copy, Kivo welcome overview copy, and `shongi_mobile_intro_seen_v1`
-  - Embedded Bengali Font (`NotoSansBengali-Regular.ttf`): Present
-  - DEX Files: `3` (`classes.dex` .. `classes3.dex`)
+- **Size**: `77,930,816 bytes` (`74.32 MB`)
+- **SHA-256**: `322F2D7851020631789502C427F287A488B17EEBCA6B5FC4827F80C8F74114BA`
+- **Verified APK Internals (`aapt2 dump badging`, `xmltree` & Zip Inspection)**:
+  - `package: name='com.shongi.app'`, `application-label:'Shongi'`, `usesCleartextTraffic="false"`, `windowSoftInputMode="adjustResize"`, `android.intent.action.DIAL` present under `<queries>`
+  - Standalone Hermes JS Bundle (`assets/index.android.bundle`, `2,790,836 bytes`): Verified contains `https://shongi-resen.vercel.app` with zero local QA URLs (`10.0.2.2:3105`)
   - Native ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`
 
 ---
@@ -37,6 +34,7 @@ Updated: 2026-12-17
 | **M6 — Native Push & Local Medicine Alarms** | Android `shongi-sos-urgent` (`MAX`) & `shongi-routine` channels, `/api/push/mobile-register`, notification tap deep links (`sanitizeShongiDeepLink`), privacy-safe on-device local daily medicine alarms reconciled on confirm/skip/snooze/logout | **DONE** | `apps/mobile/__tests__/m6-sync-notifications-offline.test.tsx` PASS (`2/2`) |
 | **M7 — Regressions, Matrix, Preview APK & Docs** | Full mobile `typecheck`/`lint`/`test`, live 9-scenario multi-account cross-platform matrix, full existing website regression checks, standalone Android Preview APK build & inspection, `SETUP.md`, `RELEASE_CHECKLIST.md`, `PARITY.md`, `PROGRESS.md` | **DONE** | `6/6` Mobile Jest suites (`18/18`), `20/20` Web/Backend Vitest suites (`58/58`), `next build` (113 routes), `npm run test:e2e` (`ALL_E2E_FLOWS_AND_SCREENSHOTS_PASSED`), `caregiver-7phase.spec.mjs` (`ALL 7-PHASE CROSS-ROLE E2E & VISUAL SCREENSHOT CHECKS PASSED!`), `M7_9_SCENARIO_MATRIX=PASS`, Standalone APK built & verified |
 | **M8 — Native Opening Animation, Kivo Welcome Page & Production Live DB Connection** | Native `react-native-svg` Cyera 8-beat purple opening sequence (`MobileCyeraOpeningStage` + 3D rotating cel-shaded Care Pod + diagonal wipe + replayable story), full Kivo-inspired native Welcome page (`MobileKivoWelcomeOverview`), shared `packages/shared/opening-copy.ts`, full 51-table Postgres bootstrap + RLS (`ensurePgBootstrap`) & web-account profile auto-healing in `loginLocal`, production `Shongi` APK (`com.shongi.app`, `shongi-v0.1.0.apk`) locked to `https://shongi-resen.vercel.app` | **DONE** | `7/7` Mobile Jest suites (`24/24`), Backend SQLite + Postgres PGlite tests PASS, mobile & root `typecheck` & `lint` PASS, live hosted `GET /api/health` verified `allTablesReady: true` (`18/18` module tables) + `POST /api/auth/login` live (`1.49s`), production APK `shongi-v0.1.0.apk` built & verified (`74.19 MB`, `com.shongi.app`) |
+| **M9 — Mobile Repairs & Real Android 35 Emulator Verification** | App-wide single-owner IME keyboard visibility & `BottomSheetModal` Back-dismissal, Parent Today restoration matching mobile-web `/parent` (Greeting/Weather, conditional Priority Dose, unified `Your day` + Undo, Family Moments, Mood, Family Circle, Garden, Companion, Daily Fun, Today's Memory), real camera/gallery photo uploads & full-screen display in Memories (`স্মৃতির অ্যালবাম`) and Family Letters (`আজকের চিঠি`) with Caregiver two-way parity, playable 15×15 SVG Family Ludo board (`packages/shared/ludo-board.ts` + live multiplayer sync), Android 15 Fabric Bengali text clipping fix | **DONE** | `8/8` Mobile Jest suites (`31/31`), `20/20` Web/Backend Vitest suites (`58/58`), `tsc --noEmit` & `eslint` 0 errors, isolated 3rd-account HTTP 403 privacy test PASS, 4 mobile-web reference PNGs + 19 real Android 35 emulator PNGs (`360dp`/`411dp`, live Gboard IME, cold restart) in `docs/mobile/evidence/` + `docs/mobile/MOBILE_REPAIR_QA.md`, fresh production APK (`74.32 MB`) verified |
 
 ---
 
@@ -62,6 +60,6 @@ Updated: 2026-12-17
 | Surface | Verification Level Achieved | What Remains Outside This Windows Machine |
 |---|---|---|
 | **Shared Contracts & Backend APIs** | Verified live on SQLite + Postgres (PGlite + RLS) + real Next.js server | Applying `20261217000600_mobile_push_devices.sql` to hosted Supabase (user-controlled) |
-| **Mobile TypeScript, Logic, UI & Offline Flows** | Verified via `tsc --noEmit`, `eslint .`, `7/7` Jest/RNTL suites (`24/24` tests), and live Mobile+Web E2E scripts | — |
-| **Android Standalone Production APK** | Compiled as `Shongi` (`com.shongi.app`, `EXPO_PUBLIC_SHONGI_ENV=production`), bundled with Hermes + `NotoSansBengali-Regular.ttf` + live `https://shongi-resen.vercel.app`, and verified via `aapt2 dump badging` & ZIP/SHA-256 inspection (`74.19 MB`) | Physical Android phone install & live hardware test (`adb devices` returned 0 connected devices and 0 local AVD images installed) |
+| **Mobile TypeScript, Logic, UI & Offline Flows** | Verified via `tsc --noEmit`, `eslint .`, `8/8` Jest/RNTL suites (`31/31` tests), and live Mobile+Web E2E scripts | — |
+| **Android Standalone Production APK** | Compiled as `Shongi` (`com.shongi.app`, `EXPO_PUBLIC_SHONGI_ENV=production`), bundled with Hermes + live `https://shongi-resen.vercel.app`, verified on real Android 35 emulator (`360dp`/`411dp`, live Gboard IME, 19 screenshots in `docs/mobile/evidence/`), and verified via `aapt2 dump badging`, `xmltree` (`usesCleartextTraffic=false`), & ZIP/SHA-256 inspection (`74.32 MB`) | Physical Android phone install & live hardware camera/OEM-keyboard test (see `docs/mobile/MOBILE_REPAIR_QA.md`) |
 | **iOS Native App** | Complete Expo Router + iOS permission descriptions (`app.config.ts`) + iOS-safe APIs & Safe Area handling authored and typechecked | Requires macOS + Xcode + Apple Developer signing (or EAS Build cloud) and physical iPhone / TestFlight testing |

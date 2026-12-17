@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import {
   RefreshControl,
-  ScrollView,
   Share,
   StyleSheet,
   Switch,
@@ -21,6 +20,10 @@ import {
   ShongiText,
 } from "@/components/ShongiUI";
 import { SosSheet } from "@/components/SosSheet";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 import type { GuardianSharingGrant, PoolInvitation } from "@shongi/shared";
 
@@ -28,6 +31,7 @@ export default function ParentFamilyScreen() {
   const router = useRouter();
   const { guardianData, refreshData } = useAuth();
   const { palette, isBengali } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
   const [sosOpen, setSosOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [poolNameInput, setPoolNameInput] = useState("");
@@ -155,8 +159,9 @@ export default function ParentFamilyScreen() {
         subtitle={isBengali ? "পরিবার ও অনুমতি" : "Family & Consent"}
       />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -460,7 +465,7 @@ export default function ParentFamilyScreen() {
             ))
           )}
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       <SosSheet visible={sosOpen} onClose={() => setSosOpen(false)} />
     </View>

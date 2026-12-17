@@ -199,7 +199,7 @@ export const mobileCopy = {
       alreadyHaveAccount: "আগে থেকেই অ্যাকাউন্ট আছে? সাইন ইন করুন",
     },
     parentTabs: {
-      today: "আজকের দিন",
+      today: "আজ",
       medicines: "ওষুধ",
       adda: "আড্ডা",
       health: "স্বাস্থ্য",

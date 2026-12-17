@@ -26,6 +26,7 @@ export default function ParentTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: palette.orange,
         tabBarInactiveTintColor: palette.inkSecondary,
         tabBarStyle: {
@@ -39,7 +40,9 @@ export default function ParentTabsLayout() {
         tabBarLabelStyle: {
           fontSize: 12,
           fontWeight: "700",
+          includeFontPadding: true,
         },
+        tabBarAllowFontScaling: false,
       }}
     >
       {/* Established 5-tab Parent navigation order: Today, Medicines, Adda, Health, More */}
@@ -47,6 +50,8 @@ export default function ParentTabsLayout() {
         name="today"
         options={{
           title: copy.parentTabs.today,
+          tabBarAccessibilityLabel:
+            prefs.language === "bn" ? "আজকের দিন" : "Today",
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="sunny-outline" size={size} color={color} />
           ),

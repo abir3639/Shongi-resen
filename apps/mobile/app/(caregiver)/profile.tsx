@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
+import { StyleSheet, Switch, TextInput, View } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import { useRouter } from "expo-router";
@@ -17,6 +17,10 @@ import {
   SlidingSegmentTrack,
 } from "@/components/ShongiUI";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
 
 export default function CaregiverProfileScreen() {
   const router = useRouter();
@@ -29,6 +33,7 @@ export default function CaregiverProfileScreen() {
     setTextScaleTier,
     setHighContrast,
   } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
 
   const [displayName, setDisplayName] = useState(profile?.displayName || "");
   const [city, setCity] = useState("");
@@ -181,7 +186,10 @@ export default function CaregiverProfileScreen() {
         subtitle={isBengali ? "যত্নকারী প্রোফাইল" : "Caregiver Profile"}
       />
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <KeyboardAwareScrollView
+        contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
+      >
         <ShongiText size={26} weight="800">
           {profile?.displayName || (isBengali ? "প্রোফাইল" : "Profile")}
         </ShongiText>
@@ -371,7 +379,7 @@ export default function CaregiverProfileScreen() {
             icon="trash-outline"
           />
         </ShongiCard>
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       <BottomSheetModal
         visible={deleteOpen}

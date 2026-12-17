@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -32,12 +31,17 @@ import {
   SlidingSegmentTrack,
 } from "@/components/ShongiUI";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
 
 type HealthSection = "vault" | "doctor_visit" | "summary";
 
 export default function CaregiverHealthScreen() {
   const { profile, caregiverData, refreshData } = useAuth();
   const { palette, prefs, isBengali } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
   const parents = useMemo(
     () => caregiverData?.parents ?? [],
     [caregiverData?.parents]
@@ -389,8 +393,9 @@ export default function CaregiverHealthScreen() {
         subtitle={isBengali ? "স্বাস্থ্য ও ভল্ট" : "Health & Private Vault"}
       />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -655,7 +660,7 @@ export default function CaregiverHealthScreen() {
             ) : null}
           </>
         ) : null}
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </View>
   );
 }

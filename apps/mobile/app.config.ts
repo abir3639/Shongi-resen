@@ -72,6 +72,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         backgroundColor: "#FF5900",
       },
       edgeToEdgeEnabled: true,
+      softwareKeyboardLayoutMode: "resize",
       permissions: [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",

@@ -207,10 +207,11 @@ jest.mock("@react-native-community/netinfo", () => ({
 }));
 
 jest.mock("expo-image-picker", () => ({
-  requestCameraPermissionsAsync: jest.fn(async () => ({ status: "granted" })),
-  requestMediaLibraryPermissionsAsync: jest.fn(async () => ({ status: "granted" })),
+  requestCameraPermissionsAsync: jest.fn(async () => ({ status: "granted", canAskAgain: true })),
+  requestMediaLibraryPermissionsAsync: jest.fn(async () => ({ status: "granted", canAskAgain: true })),
   launchCameraAsync: jest.fn(async () => ({ canceled: true, assets: [] })),
   launchImageLibraryAsync: jest.fn(async () => ({ canceled: true, assets: [] })),
+  getPendingResultAsync: jest.fn(async () => null),
   MediaTypeOptions: { Images: "Images" },
 }));
 

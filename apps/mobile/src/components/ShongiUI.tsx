@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -23,6 +24,10 @@ import {
   SHONGI_TOUCH,
 } from "@/theme/tokens";
 import { useA11yTheme } from "@/theme/A11yThemeProvider";
+import {
+  KeyboardAwareScrollView,
+  useKeyboardOverlap,
+} from "./KeyboardAware";
 
 export interface ShongiTextProps extends TextProps {
   size?: number;
@@ -58,18 +63,36 @@ export function ShongiText({
     fontWeight: weight,
     color: color ?? palette.ink,
     textAlign: align,
-    fontFamily: useBn ? BENGALI_FONT_FAMILY : undefined,
+    // On Android, the OS natively bundles full multi-weight Noto Sans Bengali
+    // (Regular/Medium/Bold). Forcing single-weight NotoSansBengali-Regular.ttf
+    // with fontWeight 700/800 triggers Fabric faux-bold under-measurement.
+    fontFamily:
+      useBn && Platform.OS !== "android" ? BENGALI_FONT_FAMILY : undefined,
     includeFontPadding: true,
   };
+
+  // Android 15 (API 35) Fabric StaticLayout under-measures the trailing Bengali
+  // word in MeasureMode.AT_MOST containers (badges, pills, centered buttons),
+  // causing the final word to wrap off a 1-line box. Appending a non-breaking
+  // space on Android + textBreakStrategy="simple" ensures full HarfBuzz width.
+  const safeChildren =
+    Platform.OS === "android" &&
+    typeof children === "string" &&
+    /[\u0980-\u09FF]/.test(children) &&
+    !children.endsWith("\u00A0")
+      ? `${children}\u00A0\u00A0`
+      : children;
 
   return (
     <Text
       allowFontScaling
       maxFontSizeMultiplier={1.65}
+      textBreakStrategy="simple"
+      android_hyphenationFrequency="none"
       style={[computedStyle, style]}
       {...rest}
     >
-      {children}
+      {safeChildren}
     </Text>
   );
 }
@@ -406,6 +429,8 @@ export function ShongiHeader({
 
 /**
  * Kivo-inspired signature horizontal sliding pill track with crisp white active tab.
+ * Automatically scrolls the selected tab fully into view with end clearance so
+ * long Bengali labels never clip at the right edge or at enlarged text scales.
  */
 export function SlidingSegmentTrack<T extends string>({
   items,
@@ -416,65 +441,92 @@ export function SlidingSegmentTrack<T extends string>({
   selectedKey: T;
   onSelect: (key: T) => void;
 }) {
-  const { palette } = useA11yTheme();
+  const { palette, prefs } = useA11yTheme();
+  const scrollRef = useRef<ScrollView>(null);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const pillLayoutsRef = useRef<Record<string, { x: number; width: number }>>({});
+
+  useEffect(() => {
+    const layout = pillLayoutsRef.current[selectedKey];
+    if (!layout || trackWidth <= 0) return;
+    const targetX = Math.max(0, layout.x - (trackWidth - layout.width) / 2);
+    scrollRef.current?.scrollTo({ x: targetX, animated: true });
+  }, [selectedKey, trackWidth, prefs.textScaleTier, prefs.language]);
+
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={[
-        styles.segmentTrack,
+    <View
+      onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
+      style={[
+        styles.segmentTrackOuter,
         { backgroundColor: palette.surfaceMuted, borderColor: palette.border },
       ]}
     >
-      {items.map((item) => {
-        const active = item.key === selectedKey;
-        return (
-          <Pressable
-            key={item.key}
-            testID={`segment-${item.key}`}
-            onPress={() => onSelect(item.key)}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: active }}
-            style={[
-              styles.segmentPill,
-              active && {
-                backgroundColor: palette.surface,
-                borderColor: palette.border,
-                ...Platform.select({
-                  ios: {
-                    shadowColor: "#191919",
-                    shadowOpacity: 0.08,
-                    shadowRadius: 6,
-                    shadowOffset: { width: 0, height: 2 },
-                  },
-                  android: { elevation: 2 },
-                }),
-              },
-            ]}
-          >
-            <ShongiText
-              size={14}
-              weight={active ? "700" : "600"}
-              color={active ? palette.orange : palette.inkSecondary}
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.segmentTrackContent}
+      >
+        {items.map((item) => {
+          const active = item.key === selectedKey;
+          return (
+            <Pressable
+              key={item.key}
+              testID={`segment-${item.key}`}
+              onLayout={(e) => {
+                const { x, width } = e.nativeEvent.layout;
+                pillLayoutsRef.current[item.key] = { x, width };
+                if (item.key === selectedKey && trackWidth > 0) {
+                  const targetX = Math.max(0, x - (trackWidth - width) / 2);
+                  scrollRef.current?.scrollTo({ x: targetX, animated: false });
+                }
+              }}
+              onPress={() => onSelect(item.key)}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              style={[
+                styles.segmentPill,
+                active && {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.border,
+                  ...Platform.select({
+                    ios: {
+                      shadowColor: "#191919",
+                      shadowOpacity: 0.08,
+                      shadowRadius: 6,
+                      shadowOffset: { width: 0, height: 2 },
+                    },
+                    android: { elevation: 2 },
+                  }),
+                },
+              ]}
             >
-              {item.label}
-            </ShongiText>
-            {typeof item.badge === "number" && item.badge > 0 ? (
-              <View
-                style={[
-                  styles.segmentBadge,
-                  { backgroundColor: palette.orange },
-                ]}
+              <ShongiText
+                size={14}
+                weight={active ? "700" : "600"}
+                color={active ? palette.orange : palette.inkSecondary}
+                numberOfLines={1}
               >
-                <ShongiText size={11} weight="700" color="#FFFFFF" bengali={false}>
-                  {item.badge}
-                </ShongiText>
-              </View>
-            ) : null}
-          </Pressable>
-        );
-      })}
-    </ScrollView>
+                {item.label}
+              </ShongiText>
+              {typeof item.badge === "number" && item.badge > 0 ? (
+                <View
+                  style={[
+                    styles.segmentBadge,
+                    { backgroundColor: palette.orange },
+                  ]}
+                >
+                  <ShongiText size={11} weight="700" color="#FFFFFF" bengali={false}>
+                    {item.badge}
+                  </ShongiText>
+                </View>
+              ) : null}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
   );
 }
 
@@ -483,26 +535,52 @@ export function BottomSheetModal({
   title,
   onClose,
   children,
+  footer,
+  testID,
 }: {
   visible: boolean;
   title: string;
   onClose: () => void;
   children: React.ReactNode;
+  footer?: React.ReactNode;
+  testID?: string;
 }) {
   const insets = useSafeAreaInsets();
   const { palette, isBengali } = useA11yTheme();
+  const { keyboardVisible, keyboardOverlap, windowHeight } = useKeyboardOverlap({
+    interceptBack: false,
+  });
+
+  const handleRequestClose = () => {
+    if (keyboardVisible) {
+      Keyboard.dismiss();
+      return;
+    }
+    onClose();
+  };
+
+  const maxSheetHeight = keyboardVisible
+    ? Math.max(240, windowHeight - keyboardOverlap - Math.max(insets.top, 12) - 16)
+    : Math.max(320, Math.round(windowHeight * 0.88));
 
   return (
     <Modal
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}
+      statusBarTranslucent
+      onRequestClose={handleRequestClose}
     >
-      <View style={styles.modalOverlay}>
+      <View
+        testID={testID}
+        style={[
+          styles.modalOverlay,
+          keyboardOverlap > 0 ? { paddingBottom: keyboardOverlap } : null,
+        ]}
+      >
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={onClose}
+          onPress={handleRequestClose}
           accessibilityLabel={isBengali ? "বন্ধ করুন" : "Close"}
         />
         <View
@@ -510,8 +588,11 @@ export function BottomSheetModal({
             styles.modalSheet,
             {
               backgroundColor: palette.bg,
-              paddingBottom: Math.max(insets.bottom, 16) + 8,
               borderColor: palette.border,
+              maxHeight: maxSheetHeight,
+              paddingBottom: keyboardVisible
+                ? 12
+                : Math.max(insets.bottom, 16) + 8,
             },
           ]}
         >
@@ -532,12 +613,26 @@ export function BottomSheetModal({
               <Ionicons name="close" size={20} color={palette.ink} />
             </Pressable>
           </View>
-          <ScrollView
+          <KeyboardAwareScrollView
             showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
+            interceptBack={false}
+            disableOverlapPadding
+            extraKeyboardSpace={16}
+            baseBottomPadding={footer ? 12 : 16}
+            contentContainerStyle={{ gap: 10 }}
           >
             {children}
-          </ScrollView>
+          </KeyboardAwareScrollView>
+          {footer ? (
+            <View
+              style={[
+                styles.modalFooter,
+                { borderTopColor: palette.border, backgroundColor: palette.bg },
+              ]}
+            >
+              {footer}
+            </View>
+          ) : null}
         </View>
       </View>
     </Modal>
@@ -615,17 +710,23 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  segmentTrack: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 4,
+  segmentTrackOuter: {
     borderRadius: SHONGI_RADII.pill,
     borderWidth: 1,
+    overflow: "hidden",
+  },
+  segmentTrackContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 5,
+    paddingVertical: 4,
+    paddingRight: 14,
     gap: 4,
   },
   segmentPill: {
     flexDirection: "row",
     alignItems: "center",
+    flexShrink: 0,
     gap: 6,
     paddingHorizontal: 14,
     paddingVertical: 9,
@@ -648,12 +749,16 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
   },
   modalSheet: {
-    maxHeight: "88%",
     borderTopLeftRadius: SHONGI_RADII.xl,
     borderTopRightRadius: SHONGI_RADII.xl,
     borderTopWidth: 1,
     paddingHorizontal: SHONGI_SPACING.xl,
     paddingTop: SHONGI_SPACING.md,
+  },
+  modalFooter: {
+    borderTopWidth: 1,
+    paddingTop: SHONGI_SPACING.sm,
+    marginTop: SHONGI_SPACING.xs,
   },
   modalHandle: {
     width: 44,

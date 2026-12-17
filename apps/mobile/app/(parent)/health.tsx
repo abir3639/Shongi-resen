@@ -2,7 +2,6 @@ import React, { useState } from "react";
 import {
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -21,6 +20,10 @@ import {
   SlidingSegmentTrack,
 } from "@/components/ShongiUI";
 import { SosSheet } from "@/components/SosSheet";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 import {
   formatTimeInTimezone,
@@ -33,6 +36,7 @@ import {
 export default function ParentHealthScreen() {
   const { profile, guardianData, isOnline, refreshData } = useAuth();
   const { palette, prefs, isBengali } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
   const copy = getMobileCopy(prefs.language);
 
   const [sosOpen, setSosOpen] = useState(false);
@@ -146,8 +150,9 @@ export default function ParentHealthScreen() {
         subtitle={copy.parentTabs.health}
       />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -331,7 +336,7 @@ export default function ParentHealthScreen() {
             ))}
           </View>
         ) : null}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       <SosSheet visible={sosOpen} onClose={() => setSosOpen(false)} />
     </View>

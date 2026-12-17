@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { StyleSheet, TextInput, View } from "react-native";
 import { useRouter } from "expo-router";
 import { shongiApi } from "@/lib/api-client";
 import { useAuth } from "@/lib/AuthProvider";
@@ -10,6 +10,7 @@ import {
   ShongiHeader,
   ShongiText,
 } from "@/components/ShongiUI";
+import { KeyboardAwareScrollView } from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 import type { AuthProfile } from "@shongi/shared";
 
@@ -61,7 +62,7 @@ export default function OnboardingScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: palette.bg }]}>
       <ShongiHeader />
-      <ScrollView contentContainerStyle={styles.content}>
+      <KeyboardAwareScrollView contentContainerStyle={styles.content} baseBottomPadding={36}>
         <ShongiText size={28} weight="800">
           {isBengali
             ? `স্বাগতম, ${profile?.displayName || ""}!`
@@ -120,7 +121,7 @@ export default function OnboardingScreen() {
           onPress={() => finishOnboarding(false)}
           variant="ghost"
         />
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </View>
   );
 }

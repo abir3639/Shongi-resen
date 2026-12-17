@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   TextInput,
   View,
@@ -27,6 +26,10 @@ import {
   SlidingSegmentTrack,
 } from "@/components/ShongiUI";
 import { SosSheet } from "@/components/SosSheet";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 
 type MedTab = "today" | "my_meds" | "scanner" | "prescriptions" | "history";
@@ -96,6 +99,7 @@ export default function ParentMedicinesScreen() {
   const params = useLocalSearchParams<{ tab?: string }>();
   const { profile, guardianData, refreshData } = useAuth();
   const { palette, isBengali, speak } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
 
   const [tab, setTab] = useState<MedTab>(
     params.tab === "scanner" ? "scanner" : "today"
@@ -404,8 +408,9 @@ export default function ParentMedicinesScreen() {
         subtitle={isBengali ? "ওষুধ ও ওষুধ চোখ" : "Medicines & Osudh Chokh"}
       />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -832,7 +837,7 @@ export default function ParentMedicinesScreen() {
             ))}
           </View>
         ) : null}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* Manual Medicine + MedEx Lookup Modal */}
       <BottomSheetModal

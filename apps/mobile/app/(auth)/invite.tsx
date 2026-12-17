@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { StyleSheet, TextInput, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { shongiApi } from "@/lib/api-client";
 import { useAuth } from "@/lib/AuthProvider";
@@ -11,6 +11,7 @@ import {
   ShongiHeader,
   ShongiText,
 } from "@/components/ShongiUI";
+import { KeyboardAwareScrollView } from "@/components/KeyboardAware";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 import type { InvitationPreview } from "@shongi/shared";
 
@@ -125,7 +126,7 @@ export default function InviteScreen() {
   return (
     <View style={[styles.screen, { backgroundColor: palette.bg }]}>
       <ShongiHeader />
-      <ScrollView contentContainerStyle={styles.content}>
+      <KeyboardAwareScrollView contentContainerStyle={styles.content} baseBottomPadding={36}>
         <ShongiText size={26} weight="800">
           {isBengali ? "ফ্যামিলি পুল আমন্ত্রণ" : "Family Pool Invitation"}
         </ShongiText>
@@ -253,7 +254,7 @@ export default function InviteScreen() {
             </ShongiText>
           </ShongiCard>
         ) : null}
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </View>
   );
 }

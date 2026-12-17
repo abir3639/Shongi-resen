@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   RefreshControl,
-  ScrollView,
   Share,
   StyleSheet,
   TextInput,
@@ -13,6 +12,8 @@ import * as Sharing from "expo-sharing";
 import {
   formatMinorAmount,
   getLocalDateInTimezone,
+  type LudoMode,
+  type LudoRoomRecord,
 } from "@shongi/shared";
 import { useAuth } from "@/lib/AuthProvider";
 import {
@@ -35,9 +36,31 @@ import {
   SlidingSegmentTrack,
 } from "@/components/ShongiUI";
 import { VoiceRecorderCard } from "@/components/VoiceRecorderCard";
+import {
+  KeyboardAwareScrollView,
+  useTabBarScrollPadding,
+} from "@/components/KeyboardAware";
+import {
+  AddaMemoriesPanel,
+  type AddaFamilyMember,
+  type AddaMemoryAlbum,
+  type AddaMemoryPhoto,
+} from "@/components/adda/AddaMemoriesPanel";
+import {
+  AddaLettersPanel,
+  type AddaFamilyLetter,
+} from "@/components/adda/AddaLettersPanel";
+import { NativeFamilyLudoModal } from "@/components/adda/NativeFamilyLudoModal";
 import { SHONGI_RADII, SHONGI_SPACING } from "@/theme/tokens";
 
-type FamilyTab = "tasks" | "warmth" | "celebrations" | "expenses" | "invites";
+type FamilyTab =
+  | "tasks"
+  | "warmth"
+  | "letters"
+  | "ludo"
+  | "celebrations"
+  | "expenses"
+  | "invites";
 
 interface CareTask {
   id: string;
@@ -68,6 +91,7 @@ interface ExpenseItem {
 export default function CaregiverFamilyScreen() {
   const { profile, caregiverData, isOnline, refreshData } = useAuth();
   const { palette, isBengali } = useA11yTheme();
+  const tabBottomPad = useTabBarScrollPadding();
   const parents = useMemo(
     () => caregiverData?.parents ?? [],
     [caregiverData?.parents]
@@ -92,6 +116,43 @@ export default function CaregiverFamilyScreen() {
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+
+  // Two-way Family Letters, Memories & Live Family Ludo from /api/adda/hub
+  const [addaPoolId, setAddaPoolId] = useState<string | null>(null);
+  const [addaAlbums, setAddaAlbums] = useState<AddaMemoryAlbum[]>([]);
+  const [addaPhotos, setAddaPhotos] = useState<AddaMemoryPhoto[]>([]);
+  const [addaLetters, setAddaLetters] = useState<AddaFamilyLetter[]>([]);
+  const [addaFamilyMembers, setAddaFamilyMembers] = useState<AddaFamilyMember[]>([]);
+  const [addaLudoRooms, setAddaLudoRooms] = useState<LudoRoomRecord[]>([]);
+  const [openLudoRoom, setOpenLudoRoom] = useState<LudoRoomRecord | null>(null);
+  const [ludoModalOpen, setLudoModalOpen] = useState(false);
+  const [ludoJoinCode, setLudoJoinCode] = useState("");
+
+  const loadAddaHub = useCallback(async () => {
+    try {
+      const hub = await shongiApi<{
+        poolId?: string | null;
+        albums?: AddaMemoryAlbum[];
+        photos?: AddaMemoryPhoto[];
+        letters?: AddaFamilyLetter[];
+        familyMembers?: AddaFamilyMember[];
+        activeLudoRooms?: LudoRoomRecord[];
+      }>("/api/adda/hub");
+      if (!hub) return;
+      setAddaPoolId(hub.poolId ?? null);
+      setAddaAlbums(hub.albums ?? []);
+      setAddaPhotos(hub.photos ?? []);
+      setAddaLetters(hub.letters ?? []);
+      setAddaFamilyMembers(hub.familyMembers ?? []);
+      setAddaLudoRooms(hub.activeLudoRooms ?? []);
+    } catch {
+      // non-blocking
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAddaHub();
+  }, [loadAddaHub]);
 
   useEffect(() => {
     if (!selectedParentId && parents[0]?.guardian.id) {
@@ -348,8 +409,9 @@ export default function CaregiverFamilyScreen() {
         subtitle={isBengali ? "পরিবার সমন্বয়" : "Family Coordination"}
       />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         contentContainerStyle={styles.scroll}
+        baseBottomPadding={tabBottomPad}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -376,7 +438,9 @@ export default function CaregiverFamilyScreen() {
         <SlidingSegmentTrack
           items={[
             { key: "tasks" as FamilyTab, label: isBengali ? "কাজ" : "Tasks" },
-            { key: "warmth" as FamilyTab, label: isBengali ? "ভালোবাসা ও কণ্ঠ" : "Warmth & Voice" },
+            { key: "warmth" as FamilyTab, label: isBengali ? "ভালোবাসা" : "Warmth" },
+            { key: "letters" as FamilyTab, label: isBengali ? "চিঠি ও ছবি" : "Letters & Photos" },
+            { key: "ludo" as FamilyTab, label: isBengali ? "লুডু" : "Ludo" },
             { key: "celebrations" as FamilyTab, label: isBengali ? "উৎসব" : "Celebrations" },
             { key: "expenses" as FamilyTab, label: isBengali ? "খরচ" : "Expenses" },
             { key: "invites" as FamilyTab, label: isBengali ? "আমন্ত্রণ" : "Invites" },
@@ -505,6 +569,146 @@ export default function CaregiverFamilyScreen() {
               }}
             />
           </View>
+        ) : null}
+
+        {/* LETTERS & SHARED PHOTOS */}
+        {tab === "letters" ? (
+          <View style={{ gap: 16 }}>
+            <AddaLettersPanel
+              currentUserId={profile?.id || ""}
+              timezone={profile?.timezone || "Asia/Dhaka"}
+              letters={addaLetters}
+              familyMembers={addaFamilyMembers}
+              onReloadHub={loadAddaHub}
+              onConnectFamily={() => setTab("invites")}
+            />
+            <AddaMemoriesPanel
+              poolId={addaPoolId}
+              timezone={profile?.timezone || "Asia/Dhaka"}
+              albums={addaAlbums}
+              photos={addaPhotos}
+              familyMembers={addaFamilyMembers}
+              onReloadHub={loadAddaHub}
+            />
+          </View>
+        ) : null}
+
+        {/* FAMILY LUDO */}
+        {tab === "ludo" ? (
+          <ShongiCard tone="peach">
+            <ShongiText size={19} weight="800">
+              {isBengali ? "পারিবারিক লুডু" : "Family Ludo"}
+            </ShongiText>
+            <ShongiText size={14} color={palette.inkSecondary}>
+              {isBengali
+                ? "মা-বাবার তৈরি লুডু কোড দিয়ে যোগ দিন অথবা নতুন পারিবারিক খেলা শুরু করুন।"
+                : "Join a parent's live Ludo game with their invite code or start a new family room."}
+            </ShongiText>
+            {addaLudoRooms.slice(0, 3).map((room) => (
+              <ShongiCard key={room.id} tone="white">
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <ShongiText size={15} weight="700">
+                      {room.state.seats[0].name} vs {room.state.seats[1].name}
+                    </ShongiText>
+                    <ShongiText size={12} color={palette.inkSecondary}>
+                      {isBengali ? room.state.lastEventBn : room.state.lastEventEn}
+                    </ShongiText>
+                  </View>
+                  <ShongiButton
+                    label={isBengali ? "খেলুন" : "Open"}
+                    onPress={() => {
+                      setOpenLudoRoom(room);
+                      setLudoModalOpen(true);
+                    }}
+                    variant="primary"
+                  />
+                </View>
+              </ShongiCard>
+            ))}
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <TextInput
+                testID="cg-ludo-code-input"
+                value={ludoJoinCode}
+                onChangeText={setLudoJoinCode}
+                autoCapitalize="characters"
+                placeholder={isBengali ? "রুম কোড লিখুন..." : "Enter room code..."}
+                placeholderTextColor={palette.inkMuted}
+                style={[
+                  styles.input,
+                  {
+                    flex: 1,
+                    borderColor: palette.borderStrong,
+                    color: palette.ink,
+                    backgroundColor: palette.surface,
+                  },
+                ]}
+              />
+              <ShongiButton
+                testID="cg-ludo-join-btn"
+                label={isBengali ? "যোগ দিন" : "Join"}
+                onPress={async () => {
+                  if (!ludoJoinCode.trim()) return;
+                  setBusy(true);
+                  setErrorMsg("");
+                  try {
+                    const res = await shongiApi<{ room: LudoRoomRecord }>(
+                      "/api/adda/ludo",
+                      {
+                        method: "POST",
+                        body: {
+                          intent: "join",
+                          roomIdOrCode: ludoJoinCode.trim().toUpperCase(),
+                        },
+                      }
+                    );
+                    setLudoJoinCode("");
+                    setOpenLudoRoom(res.room);
+                    setLudoModalOpen(true);
+                    await loadAddaHub();
+                  } catch (err) {
+                    setErrorMsg(
+                      err instanceof Error
+                        ? err.message
+                        : "Could not join Ludo room."
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                loading={busy}
+                disabled={!ludoJoinCode.trim()}
+              />
+            </View>
+            <ShongiButton
+              label={isBengali ? "নতুন পারিবারিক লুডু শুরু করুন" : "Start Family Ludo"}
+              onPress={async () => {
+                setBusy(true);
+                setErrorMsg("");
+                try {
+                  const res = await shongiApi<{ room: LudoRoomRecord }>(
+                    "/api/adda/ludo",
+                    {
+                      method: "POST",
+                      body: { intent: "create", mode: "family" },
+                    }
+                  );
+                  setOpenLudoRoom(res.room);
+                  setLudoModalOpen(true);
+                  await loadAddaHub();
+                } catch (err) {
+                  setErrorMsg(
+                    err instanceof Error ? err.message : "Could not start Ludo."
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              loading={busy}
+              variant="soft"
+              icon="dice-outline"
+            />
+          </ShongiCard>
         ) : null}
 
         {/* CELEBRATIONS */}
@@ -683,7 +887,32 @@ export default function CaregiverFamilyScreen() {
             ) : null}
           </ShongiCard>
         ) : null}
-      </ScrollView>
+      </KeyboardAwareScrollView>
+
+      <NativeFamilyLudoModal
+        visible={ludoModalOpen}
+        room={openLudoRoom}
+        currentUserId={profile?.id || ""}
+        onRoomUpdated={(updated) => {
+          setOpenLudoRoom(updated);
+          setAddaLudoRooms((prev) => [
+            updated,
+            ...prev.filter((r) => r.id !== updated.id),
+          ]);
+        }}
+        onStartNewRoom={async (mode: LudoMode) => {
+          const res = await shongiApi<{ room: LudoRoomRecord }>("/api/adda/ludo", {
+            method: "POST",
+            body: { intent: "create", mode },
+          });
+          setOpenLudoRoom(res.room);
+          await loadAddaHub();
+        }}
+        onClose={() => {
+          setLudoModalOpen(false);
+          void loadAddaHub();
+        }}
+      />
     </View>
   );
 }
